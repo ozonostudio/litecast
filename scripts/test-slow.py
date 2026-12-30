@@ -1,0 +1,117 @@
+"""Un receptor lento no debe frenar a los demás, y se pone al día saltando a un fotograma clave.
+Uso: test-slow.py PUERTO FPS   (tarda unos 12 s)"""
+import socket
+import struct
+import sys
+import threading
+import time
+
+PORT, FPS = int(sys.argv[1]), int(sys.argv[2])
+VIDEO, AUDIO, CONFIG, PING = 1, 2, 3, 4
+
+
+def check(name, ok):
+    print(("ok    " if ok else "FALLO ") + name, flush=True)
+
+
+class Viewer:
+    """`rate`: bytes por segundo que lee como mucho. `paused`: deja de leer, como un móvil sin cobertura."""
+
+    def __init__(self, buffer=None, rate=None):
+        self.packets, self.closed, self.rate, self.paused = [], False, rate, False
+        self.s = socket.socket()
+        if buffer:
+            self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, buffer)
+        self.s.connect(("127.0.0.1", PORT))
+        self.s.sendall(f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                       "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n".encode())
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def take(self, n):
+        data = b""
+        while len(data) < n:
+            while self.paused:
+                time.sleep(0.005)
+            chunk = self.s.recv(min(n - len(data), 16384))
+            if not chunk:
+                raise EOFError
+            data += chunk
+            if self.rate:
+                time.sleep(len(chunk) / self.rate)
+        return data
+
+    def read(self):
+        try:
+            head = b""
+            while not head.endswith(b"\r\n\r\n"):
+                head += self.take(1)
+            while True:
+                size = self.take(2)[1] & 127
+                if size > 125:
+                    size = int.from_bytes(self.take(2 if size == 126 else 8), "big")
+                data = self.take(size)
+                kind, _, ts = struct.unpack("<IIQ", data[:16])
+                self.packets.append((time.monotonic(), kind, ts, data[16:]))
+        except (EOFError, OSError):
+            self.closed = True
+
+    def video(self, start=0.0, end=1e18):
+        return [p for p in self.packets if p[1] == VIDEO and start <= p[0] < end]
+
+
+def key(packet):
+    return packet[3][4] & 31 == 5
+
+
+def longest_gap(packets):
+    times = [p[0] for p in packets]
+    return max((b - a for a, b in zip(times, times[1:])), default=9)
+
+
+def delay(viewer):
+    """Lo que tardó la última imagen desde que la capturó la consola (el mismo reloj que aquí)."""
+    arrived, _, ts, _ = viewer.video()[-1]
+    return time.clock_gettime(time.CLOCK_UPTIME_RAW) - ts / 1e6 - (time.monotonic() - arrived)
+
+
+def starts_clean(viewer):
+    """Al entrar y tras cada salto, lo primero es un fotograma clave precedido de su cabecera."""
+    following = {a[2]: b[2] for a, b in zip(good.video(), good.video()[1:])}  # Al bueno no le falta ninguno.
+    previous, order = None, [p for p in list(viewer.packets) if p[1] in (VIDEO, CONFIG)]
+    for i, p in enumerate(order):
+        if p[1] == VIDEO:
+            if previous is None or following.get(previous, p[2]) != p[2]:
+                if not key(p) or i == 0 or order[i - 1][1] != CONFIG:
+                    return False
+            previous = p[2]
+    return True
+
+
+good = Viewer()
+time.sleep(1.3)
+late = Viewer()
+time.sleep(0.4)
+check("quien llega después ve imagen enseguida", len(late.video()) > 0 and starts_clean(late))
+
+gone, slow, brief = Viewer(4096), Viewer(65536, 700_000), late
+gone.paused = True
+start = time.monotonic()
+time.sleep(1)
+brief.paused = True
+time.sleep(0.6)
+brief.paused = False
+resumed = time.monotonic()
+time.sleep(4.4)
+end = time.monotonic()
+
+seen = good.video(start, end)
+gap = longest_gap(seen) * 1000
+check(f"con otros tres con problemas, el bueno no nota pausas (la mayor, {gap:.0f} ms)", gap < 100)
+check(f"y le llegan todas las imágenes ({len(seen) / (end - start):.0f} fps)", len(seen) >= (end - start) * FPS * 0.95)
+behind = delay(slow)
+check(f"el lento salta al directo en vez de acumular retraso ({behind:.1f} s)", not slow.closed and behind < 2)
+check("y cada salto empieza en un fotograma clave", len(slow.video()) > 10 and starts_clean(slow))
+check("un corte breve no lo desconecta", not brief.closed and brief.video(resumed + 1) and delay(brief) < 0.2)
+gone.paused = False
+time.sleep(1.5)
+check("al que no lee se le desconecta", gone.closed)

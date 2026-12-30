@@ -1,0 +1,4 @@
+module CProtocol {
+    header "protocol.h"
+    export *
+}

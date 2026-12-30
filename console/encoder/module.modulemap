@@ -1,0 +1,4 @@
+module CEncoder {
+    header "enc_setup.h"
+    export *
+}

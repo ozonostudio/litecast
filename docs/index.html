@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Escribe el código de 8 números de tu consola para verla en esta pantalla.">
+<link rel="icon" href="data:,">
+<title>LiteCast</title>
+<style>
+html, body { margin: 0; min-height: 100%; background: #000; color: #f2f2f2;
+  font: 18px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { box-sizing: border-box; width: 100%; max-width: 25em; margin: 0 auto; padding: 24px 20px; text-align: center; }
+h1 { margin: 0 0 4px; font-size: 1.3em; }
+p { margin: 0 0 14px; color: #c9c9ce; }
+#digits { margin: 0 0 8px; padding: 10px 0; border: 2px solid #6b6b73; border-radius: 12px; font-size: 2em;
+  font-weight: 700; line-height: 1.2; white-space: pre; font-variant-numeric: tabular-nums; }
+#digits span { color: #6b6b73; }
+#message { min-height: 1.4em; margin-bottom: 10px; }
+#message.error { color: #ff8a8a; }
+button { box-sizing: border-box; font: inherit; font-weight: 600; color: #fff; background: #2a2a2e; border: 0;
+  border-radius: 12px; min-height: 56px; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation; }
+button:focus { outline: 3px solid #fff; outline-offset: 2px; }
+#keys { margin: 0 -5px; font-size: 0; }
+#keys button { vertical-align: top; width: 30%; width: calc(33.33% - 10px); margin: 5px; font-size: 24px; }
+#keys button.small { font-size: 16px; }
+#go { display: block; width: 100%; margin: 10px 0 0; background: #e4002b; }
+#go[disabled] { background: #2a2a2e; color: #8c8c94; cursor: default; }
+#help { margin-top: 18px; text-align: left; font-size: .9em; }
+#help li { margin-bottom: 6px; color: #c9c9ce; }
+#help ul { margin: 0; padding-left: 1.2em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>LiteCast</h1>
+  <p>Escribe los 8 números que muestra tu consola.</p>
+  <div id="digits" role="img" aria-label="Código vacío"></div>
+  <p id="message" role="status"></p>
+  <div id="keys"></div>
+  <button id="go" type="button" disabled>Conectar</button>
+  <div id="help">
+    <ul>
+      <li>El código está en la app LiteCast de la consola y en Ultrahand.</li>
+      <li>Este dispositivo y la consola tienen que estar en el mismo wifi.</li>
+      <li>¿No se abre? Mira en la consola si el código ha cambiado y si la transmisión está encendida.</li>
+    </ul>
+  </div>
+</main>
+<script>
+// El código lleva dentro la dirección de la consola: se calcula aquí y no se envía a ningún sitio.
+// Todo esto tiene que coincidir con console/code/connect_code.c.
+var ADDRESSES = 1e7, UNSPREAD = 6240059, OFFSET = 3141592;
+var CHECK = ['0317598642', '7092154863', '4206871359', '1750983426', '6123045978',
+             '3674209581', '5869720134', '8945362017', '9438617205', '2581436790'];
+
+function addressOf(code) {  // '12345678' -> '192.168.1.50', o null si hay algún número mal
+  if (!/^[0-9]{8}$/.test(code)) return null;
+  var check = 0, i, n, start;
+  for (i = 0; i < 8; i++) check = CHECK[check].charAt(+code.charAt(i));
+  if (check !== '0') return null;
+  n = (parseInt(code.slice(0, 7), 10) - OFFSET + ADDRESSES) % ADDRESSES * UNSPREAD % ADDRESSES;
+  if (n < 0x10000) { start = '192.168'; }
+  else if (n < 0x110000) { n -= 0x10000; start = '172.' + (16 + (n >> 16)); }
+  else if (n < 0x910000) { n -= 0x110000; start = '10.' + (n >> 16); }
+  else { return null; }
+  return start + '.' + (n >> 8 & 255) + '.' + (n & 255);
+}
+</script>
+<script>
+(function () {
+  var digits = '', LAYOUT = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Borrar', '0', 'Último'];
+  function $(id) { return document.getElementById(id); }
+
+  function remembered(value) {
+    try {
+      if (value) localStorage.setItem('codigo', value);
+      return localStorage.getItem('codigo') || '';
+    } catch (e) { return ''; }  // Navegación privada, o una TV sin memoria
+  }
+
+  function show(message, error) {
+    var text = '', i;
+    for (i = 0; i < 8; i++) {
+      if (i === 4) text += ' ';
+      text += i < digits.length ? digits.charAt(i) : '<span>–</span>';
+    }
+    $('digits').innerHTML = text;
+    $('digits').setAttribute('aria-label', digits ? 'Código: ' + digits.split('').join(' ') : 'Código vacío');
+    $('message').textContent = message || '';
+    $('message').className = error ? 'error' : '';
+    $('go').disabled = !addressOf(digits);
+  }
+
+  function connect() {
+    var ip = addressOf(digits);
+    if (!ip) return;
+    remembered(digits);
+    show('Abriendo tu consola (' + ip + ')…');
+    location.href = 'http://' + ip + ':8080/';
+  }
+
+  function press(key) {
+    if (key === 'Borrar') {
+      digits = digits.slice(0, -1);
+    } else if (key === 'Último') {
+      digits = remembered();
+      show('Pulsa Conectar.');
+      $('go').focus();
+      return;
+    } else {
+      if (digits.length === 8) digits = '';
+      digits += key;
+    }
+    if (digits.length < 8) show();
+    else if (addressOf(digits)) connect();
+    else show('Revisa el código: hay algún número mal.', true);
+  }
+
+  // Botones grandes en vez de una casilla: así no sale el teclado de la TV y se usan con las flechas del mando.
+  for (var i = 0; i < LAYOUT.length; i++) (function (key) {
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = key;
+    if (key.length > 1) button.className = 'small';
+    if (key === 'Último' && !addressOf(remembered())) {
+      button.disabled = true;
+      button.style.visibility = 'hidden';
+    }
+    button.onclick = function () { press(key); };
+    $('keys').appendChild(button);
+  })(LAYOUT[i]);
+  $('go').onclick = connect;
+
+  document.addEventListener('keydown', function (event) {
+    var code = event.keyCode, keys = $('keys').children, at = -1, next, i;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (code >= 48 && code <= 57) return press(String(code - 48));
+    if (code >= 96 && code <= 105) return press(String(code - 96));
+    if (code === 8) { event.preventDefault(); return press('Borrar'); }
+    if (code < 37 || code > 40) return;
+    for (i = 0; i < keys.length; i++) if (keys[i] === document.activeElement) at = i;
+    if (document.activeElement === $('go')) at = 13;
+    next = at < 0 ? 0 : at + [-1, -3, 1, 3][code - 37];
+    event.preventDefault();
+    if (next < 0) return;
+    if (next >= 12 || (keys[next] && keys[next].disabled)) $('go').focus();
+    else keys[next].focus();
+  });
+
+  document.addEventListener('paste', function (event) {
+    var data = event.clipboardData && event.clipboardData.getData('text') || '';
+    data = data.replace(/[^0-9]/g, '');
+    if (data.length !== 8) return;
+    digits = data.slice(0, 7);
+    press(data.charAt(7));
+  });
+
+  // Con el código al final de la dirección (#12345678) sirve como favorito. Aun así espera a que alguien pulse.
+  var given = location.hash.slice(1);
+  if (addressOf(given)) {
+    digits = given;
+    show('Pulsa Conectar.');
+    $('go').focus();
+  } else {
+    show();
+  }
+  window.addEventListener('pageshow', function (event) {  // Al volver atrás desde la consola
+    if (event.persisted) show(digits ? 'Pulsa Conectar para volver a abrirla.' : '');
+  });
+})();
+</script>
+</body>
+</html>

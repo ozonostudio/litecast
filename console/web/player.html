@@ -1,0 +1,800 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="icon" href="data:,">
+<title>LiteCast</title>
+<style>
+html, body { margin: 0; height: 100%; background: #000; color: #f2f2f2; overflow: hidden;
+  font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+video { position: fixed; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+button { font: inherit; font-weight: 600; color: inherit; border: 0; border-radius: 10px; padding: 12px 18px;
+  min-height: 48px; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button:focus { outline: 3px solid #fff; outline-offset: 2px; }
+#start { position: fixed; left: 50%; top: 50%; -webkit-transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%); background: #e4002b; color: #fff; font-size: 1.15em; padding: 16px 28px;
+  white-space: nowrap; }
+#status, #bar { position: fixed; left: 50%; -webkit-transform: translateX(-50%); transform: translateX(-50%);
+  background: rgba(20, 20, 22, .88); border-radius: 14px; }
+#status { top: 24px; top: calc(16px + env(safe-area-inset-top)); padding: 10px 18px; width: max-content; max-width: 80%;
+  text-align: center; box-sizing: border-box; font-variant-numeric: tabular-nums; }
+#bar { bottom: 24px; bottom: calc(16px + env(safe-area-inset-bottom)); padding: 4px; white-space: nowrap;
+  transition: opacity .2s; }
+#bar button[aria-pressed="true"] { background: rgba(255, 255, 255, .16); }
+.idle #bar { opacity: 0; pointer-events: none; }
+.idle { cursor: none; }
+[hidden] { display: none !important; }
+
+#join { position: fixed; top: 0; right: 0; bottom: 0; left: 0; overflow: auto; background: rgba(0, 0, 0, .8); }
+#join form { box-sizing: border-box; width: 90%; max-width: 21em; margin: 8vh auto 0; padding: 20px;
+  background: #1c1c1f; border-radius: 16px; text-align: center; }
+#join h1 { margin: 0 0 8px; font-size: 1.25em; }
+#join p { margin: 0 0 16px; color: #c9c9ce; }
+#join #join-error { color: #ff8a8a; }
+#code { box-sizing: border-box; width: 100%; margin-bottom: 16px; padding: 10px; border: 2px solid #6b6b73;
+  border-radius: 10px; background: #000; color: #fff; font: inherit; font-size: 1.8em; letter-spacing: .3em;
+  text-align: center; }
+#code:focus { outline: none; border-color: #fff; }
+#join button { width: 100%; }
+#join button[type="submit"] { background: #e4002b; color: #fff; }
+
+/* Botones en pantalla: solo en móviles y tabletas, así que aquí sí se puede usar CSS moderno. */
+#controls { --vh: 1vh; --zone: min(calc(var(--vh) * 36), 24vw); position: fixed; top: 0; right: 0; bottom: 0; left: 0;
+  touch-action: none; pointer-events: none; -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none; font-weight: 700; }
+.side { position: absolute; bottom: max(8px, env(safe-area-inset-bottom)); display: flex; flex-direction: column;
+  align-items: center; gap: calc(var(--vh) * 3); pointer-events: auto; }
+.left { left: max(12px, env(safe-area-inset-left)); }
+.right { right: max(12px, env(safe-area-inset-right)); }
+.row { display: flex; gap: 6px; }
+.row i { width: calc(var(--zone) / 3); height: max(36px, calc(var(--vh) * 10)); border-radius: 10px; }
+.zone { position: relative; width: var(--zone); height: var(--zone); border-radius: 50%; }
+#controls i { display: flex; align-items: center; justify-content: center; box-sizing: border-box; font-style: normal;
+  background: rgba(60, 60, 66, .6); border: 1px solid rgba(255, 255, 255, .45); color: #fff; }
+#controls i.on { background: rgba(255, 255, 255, .85); color: #000; }
+.zone i { position: absolute; width: 36%; height: 36%; border-radius: 50%; }
+.zone .n { top: 0; left: 32%; }
+.zone .s { bottom: 0; left: 32%; }
+.zone .w { left: 0; top: 32%; }
+.zone .e { right: 0; top: 32%; }
+.dpad i { border-radius: 10px; }
+.stick { background: rgba(60, 60, 66, .35); border: 1px solid rgba(255, 255, 255, .45); box-sizing: border-box; }
+.stick i { top: 25%; left: 25%; width: 50%; height: 50%; }
+.touch #stats { display: none; }
+.touch #status { max-width: 46%; }
+@supports (height: 1dvh) { #controls { --vh: 1dvh; } }  /* Sin contar las barras del navegador */
+@media (orientation: portrait) {
+  .touch video { top: env(safe-area-inset-top); height: 56.25vw; }
+  .touch #bar { top: calc(env(safe-area-inset-top) + 56.25vw - 64px); bottom: auto; }
+  .touch #status { top: calc(env(safe-area-inset-top) + 56.25vw + 8px); max-width: 94%; }
+  #controls { --zone: min(42vw, calc(var(--vh) * 23)); }
+  .side { gap: calc(var(--vh) * 2); }
+  .row i { height: 48px; }
+}
+@media (max-width: 480px) { #bar button { padding: 12px 12px; font-size: 15px; } }
+@media (min-width: 1200px) { html, body { font-size: 22px; } button { min-height: 60px; } }
+</style>
+</head>
+<body>
+<video id="video" muted autoplay playsinline webkit-playsinline disableremoteplayback></video>
+<div id="status" role="status">Conectando…</div>
+<button id="start">Activar sonido</button>
+<div id="bar">
+  <button id="play">Jugar</button>
+  <button id="mute" aria-pressed="false">Silenciar</button>
+  <button id="full">Pantalla completa</button>
+  <button id="stats" aria-pressed="false">Datos</button>
+</div>
+<div id="controls" aria-hidden="true" hidden>
+  <div class="side left">
+    <div class="row"><i data-bit="8">ZL</i><i data-bit="6">L</i><i data-bit="11">−</i></div>
+    <div class="zone stick" data-stick="0"><i></i></div>
+    <div class="zone dpad"><i class="n" data-bit="13">▲</i><i class="s" data-bit="15">▼</i><i class="w" data-bit="12">◀</i><i class="e" data-bit="14">▶</i></div>
+  </div>
+  <div class="side right">
+    <div class="row"><i data-bit="10">+</i><i data-bit="7">R</i><i data-bit="9">ZR</i></div>
+    <div class="zone"><i class="n" data-bit="2">X</i><i class="s" data-bit="1">B</i><i class="w" data-bit="3">Y</i><i class="e" data-bit="0">A</i></div>
+    <div class="zone stick" data-stick="1"><i></i></div>
+  </div>
+</div>
+<div id="join" role="dialog" aria-modal="true" aria-labelledby="join-title" hidden>
+  <form>
+    <h1 id="join-title">Jugar como jugador 2</h1>
+    <p>Escribe el código de 4 cifras que aparece en la consola, en LiteCast.</p>
+    <input id="code" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-label="Código">
+    <p id="join-error" role="alert" hidden></p>
+    <button type="submit">Jugar</button>
+    <button type="button" id="join-cancel">Cancelar</button>
+  </form>
+</div>
+<script>
+// Sin sintaxis moderna a propósito: tiene que funcionar en navegadores de TV antiguos.
+// Tampoco se usa WebCodecs ni AudioWorklet: los navegadores los reservan para páginas https.
+(function () {
+  'use strict';
+
+  var VIDEO = 1, AUDIO = 2, CONFIG = 3, ERROR = 5, FULL = 6, PLAYER = 7;
+  var HEADER = 16, TIMESCALE = 90000;
+
+  function $(id) { return document.getElementById(id); }
+  var video = $('video'), statusBox = $('status'), startButton = $('start');
+
+  // ---------- H.264 -> MP4 fragmentado, que es lo que acepta Media Source ----------
+
+  function u16(n) { return [n >> 8 & 255, n & 255]; }
+  function u32(n) { return [n >>> 24, n >>> 16 & 255, n >>> 8 & 255, n & 255]; }
+  function zeros(n) { return new Uint8Array(n); }
+  function text(s) { return s.split('').map(function (c) { return c.charCodeAt(0); }); }
+
+  function join(parts) {
+    var size = 0, at = 0, i;
+    for (i = 0; i < parts.length; i++) size += parts[i].length;
+    var out = new Uint8Array(size);
+    for (i = 0; i < parts.length; i++) { out.set(parts[i], at); at += parts[i].length; }
+    return out;
+  }
+
+  function box(type) {
+    var body = join([].slice.call(arguments, 1));
+    return join([u32(body.length + 8), text(type), body]);
+  }
+
+  var MATRIX = join([u32(0x10000), zeros(12), u32(0x10000), zeros(12), u32(0x40000000)]);
+
+  function initSegment(sps, pps) {
+    var width = 1280, height = 720;
+    var avcC = box('avcC', [1, sps[1], sps[2], sps[3], 0xFF, 0xE1], u16(sps.length), sps, [1], u16(pps.length), pps,
+      sps[1] >= 100 ? [0xFD, 0xF8, 0xF8, 0] : []);
+    var avc1 = box('avc1', zeros(6), u16(1), zeros(16), u16(width), u16(height), u32(0x480000), u32(0x480000),
+      zeros(4), u16(1), zeros(32), u16(24), u16(0xFFFF), avcC);
+    var stbl = box('stbl', box('stsd', u32(0), u32(1), avc1), box('stts', zeros(8)), box('stsc', zeros(8)),
+      box('stsz', zeros(12)), box('stco', zeros(8)));
+    var minf = box('minf', box('vmhd', u32(1), zeros(8)),
+      box('dinf', box('dref', u32(0), u32(1), box('url ', u32(1)))), stbl);
+    var mdia = box('mdia', box('mdhd', zeros(12), u32(TIMESCALE), u32(0), u16(0x55C4), u16(0)),
+      box('hdlr', zeros(8), text('vide'), zeros(12), text('LiteCast'), [0]), minf);
+    var tkhd = box('tkhd', u32(7), zeros(8), u32(1), zeros(24), MATRIX, u32(width << 16), u32(height << 16));
+    var mvhd = box('mvhd', zeros(12), u32(TIMESCALE), u32(0), u32(0x10000), u16(0x100), zeros(10), MATRIX,
+      zeros(24), u32(2));
+    return join([
+      box('ftyp', text('iso5'), u32(512), text('iso5iso6mp41')),
+      box('moov', mvhd, box('trak', tkhd, mdia), box('mvex', box('trex', u32(0), u32(1), u32(1), zeros(12))))
+    ]);
+  }
+
+  function frameSegment(index, time, ticks, nal, isKey) {
+    var size = nal.length + 4;
+    var traf = box('traf',
+      box('tfhd', u32(0x20000), u32(1)),
+      box('tfdt', u32(0x1000000), u32(Math.floor(time / 4294967296)), u32(time % 4294967296)),
+      box('trun', u32(0x701), u32(1), u32(108), u32(ticks), u32(size), u32(isKey ? 0x2000000 : 0x1010000)));
+    return join([box('moof', box('mfhd', u32(0), u32(index + 1)), traf),  // Siempre 100 bytes; +8 de mdat = 108
+      u32(size + 8), text('mdat'), u32(nal.length), nal]);
+  }
+
+  function splitNals(data) {
+    var nals = [], start = -1, i = 0;
+    while (i + 2 < data.length) {
+      if (data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 1) {
+        if (start >= 0) nals.push(data.subarray(start, data[i - 1] === 0 ? i - 1 : i));
+        start = i + 3;
+        i += 3;
+      } else {
+        i++;
+      }
+    }
+    if (start >= 0) nals.push(data.subarray(start));
+    return nals;
+  }
+
+  function same(a, b) {
+    if (!a || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  // ---------- Vídeo ----------
+
+  // En iPhone solo existe ManagedMediaSource (iOS 17.1 o posterior).
+  var Source = window.MediaSource || window.ManagedMediaSource || window.WebKitMediaSource;
+
+  var source, buffer, queue, sps, pps, shownDelay = 0;
+  var frameIndex, nextTicks, frameMs, lastStamp;  // Línea de tiempo del vídeo
+  var starts = [], arrivals = [], lastArrival = 0;  // De los últimos 256 fotogramas
+  var lags, rate, settledAt;
+
+  function resetVideo() {
+    var media = source = new Source();
+    buffer = null; queue = []; sps = pps = null;
+    frameIndex = nextTicks = lastStamp = 0; frameMs = 1000 / 30;
+    lags = []; rate = 1; settledAt = 0;
+    resetDelays();
+    media.addEventListener('sourceopen', function () { if (media === source) openBuffer(); });
+    var old = video.src;
+    video.disableRemotePlayback = true;  // Obligatorio para ManagedMediaSource.
+    video.src = URL.createObjectURL(media);
+    if (old) URL.revokeObjectURL(old);
+  }
+
+  function pickCodec() {
+    function hex(n) { return (n < 16 ? '0' : '') + n.toString(16); }
+    var names = [hex(sps[1]) + hex(sps[2]) + hex(sps[3]), '640020', '64001f', '4d401f'];
+    for (var i = 0; i < names.length; i++) {
+      var type = 'video/mp4; codecs="avc1.' + names[i] + '"';
+      if (Source.isTypeSupported(type)) return type;
+    }
+    return null;
+  }
+
+  function openBuffer() {
+    if (buffer || !sps || source.readyState !== 'open') return;
+    var type = pickCodec();
+    if (!type) { fatal('Este navegador no reproduce vídeo H.264.'); return; }
+    buffer = source.addSourceBuffer(type);
+    buffer.addEventListener('updateend', pump);
+    try { source.duration = Infinity; } catch (e) { /* Algunas TV no lo admiten y no hace falta. */ }
+    pump();
+  }
+
+  function pump() {
+    if (!buffer || buffer.updating || source.readyState !== 'open') return;
+    var ranges = buffer.buffered;
+    try {
+      if (ranges.length && video.currentTime - ranges.start(0) > 20) {
+        buffer.remove(0, video.currentTime - 8);
+      } else if (queue.length) {
+        buffer.appendBuffer(join(queue));
+        queue = [];
+      }
+    } catch (e) {
+      reconnect('El reproductor se reinició');
+    }
+  }
+
+  function onConfig(data) {
+    var nals = splitNals(data), newSps, newPps;
+    nals.forEach(function (n) {
+      if ((n[0] & 31) === 7) newSps = n;
+      if ((n[0] & 31) === 8) newPps = n;
+    });
+    if (!newSps || !newPps || (same(sps, newSps) && same(pps, newPps))) return;
+    sps = newSps; pps = newPps;
+    queue.push(initSegment(sps, pps));
+    openBuffer();
+  }
+
+  function onFrame(data, stamp) {
+    if (!sps) return;
+    var nal = data.subarray(data[2] === 1 ? 3 : 4), gap = stamp - lastStamp;
+    // El ritmo sale de la hora de cada fotograma: 30 o 60 por segundo, o menos si el juego no llega.
+    if (gap > 5 && gap < 100) frameMs += (gap - frameMs) / Math.min(frameIndex, 16);
+    lastStamp = stamp;
+    lastArrival = arrivals[frameIndex % 256] = performance.now();
+    starts[frameIndex % 256] = nextTicks / TIMESCALE;
+    // Línea de tiempo propia y continua: si el juego se detiene, el vídeo espera en vez de dejar huecos.
+    var ticks = Math.round(frameMs * TIMESCALE / 1000);
+    queue.push(frameSegment(frameIndex++, nextTicks, ticks, nal, (nal[0] & 31) === 5));
+    nextTicks += ticks;
+    pump();
+  }
+
+  // ---------- Reserva ----------
+
+  // Segundos de vídeo y sonido que se guardan para que los altibajos del wifi no corten la imagen.
+  // Es lo justo para los retrasos de los últimos 10 s: con buen wifi baja, con malo sube.
+  var MAX_RESERVE = 0.25;
+  var reserve = 0.1, cushion = 0, delays, delaysSince;
+
+  function resetDelays() {
+    delays = {};
+    delaysSince = performance.now() + 1000;  // Al entrar llega de golpe lo que ya había en la consola.
+  }
+
+  // Cuánto varía lo que tardan en llegar los paquetes. El reloj de la consola es otro, pero la diferencia es fija.
+  function noteDelay(type, stamp) {
+    var now = performance.now(), delay = now - stamp, second = Math.floor(now / 1000);
+    if (now < delaysSince) return;
+    var d = delays[type];
+    if (!d || Math.abs(delay - d.last) > 2000) d = delays[type] = { slots: [] };
+    d.last = delay;
+    var slot = d.slots[second % 10];
+    if (!slot || slot.second !== second) slot = d.slots[second % 10] = { second: second, low: delay, high: delay };
+    slot.low = Math.min(slot.low, delay);
+    slot.high = Math.max(slot.high, delay);
+  }
+
+  function variation(type) {
+    var d = delays[type], low = Infinity, highs = [], oldest = Math.floor(performance.now() / 1000) - 10;
+    if (!d) return 0;
+    d.slots.forEach(function (slot) {
+      if (slot.second <= oldest) return;
+      low = Math.min(low, slot.low);
+      highs.push(slot.high);
+    });
+    highs.sort(function (a, b) { return b - a; });
+    // El segundo peor: un pico aislado no merece jugar 10 s con más retraso.
+    return highs.length > 1 ? (highs[1] - low) / 1000 : 0;
+  }
+
+  function neededReserve() {
+    return Math.max(0.045, 0.02 + frameMs / 1000) + Math.max(variation(VIDEO), variation(AUDIO));
+  }
+
+  function updateReserve() {
+    var target = Math.min(MAX_RESERVE, neededReserve() + cushion);
+    reserve = target > reserve ? target : Math.max(target, reserve - 0.002);  // Sube de golpe y baja 20 ms por segundo.
+  }
+
+  // Un corte que el wifi no explica: este dispositivo necesita más margen, y se le deja.
+  function onStall() {
+    var now = performance.now();
+    if (now - settledAt < 2000 || now - lastArrival > frameMs * 1.5 || neededReserve() + cushion > reserve + 0.01) return;
+    cushion = Math.min(0.15, cushion + 0.02);
+  }
+
+  function jumpTo(time) {
+    video.currentTime = time;
+    settledAt = performance.now();
+    lags = [];
+    rate = 1;
+  }
+
+  // Mantiene la imagen pegada al directo: cambia un poco la velocidad para tener la reserva justa,
+  // y salta si va muy retrasada.
+  function chase() {
+    updateReserve();
+    var ranges = video.buffered;
+    if (!buffer || !ranges.length) return;
+    var last = ranges.length - 1, end = ranges.end(last), lag = end - video.currentTime;
+    lags.push(lag);
+    if (lags.length > 4) lags.shift();
+    var most = Math.max.apply(null, lags);  // La reserva sube con cada fotograma y baja hasta el siguiente.
+    if (video.currentTime < ranges.start(last) || lag > reserve + (settledAt ? 0.6 : 0.1)) {
+      jumpTo(Math.max(ranges.start(last), end - reserve));
+    } else if (lags.length === 4) {
+      settledAt = settledAt || performance.now();
+      if (most > reserve + 0.02) rate = 1.1;
+      else if (most < reserve - 0.01) rate = 0.95;
+      else if (rate > 1 ? most <= reserve : most >= reserve - 0.005) rate = 1;
+    }
+    if (video.playbackRate !== rate) video.playbackRate = rate;
+    if (video.paused) play();
+  }
+
+  function play() {
+    var p = video.play();
+    if (p && p.catch) p.catch(function () { /* Sin permiso hasta que se toque la pantalla. */ });
+  }
+
+  function trackDelay(now, frame) {
+    for (var i = frameIndex - 1; i >= 0 && i > frameIndex - 256; i--) {
+      if (Math.abs(starts[i % 256] - frame.mediaTime) < 0.004) {
+        shownDelay = performance.now() - arrivals[i % 256];  // expectedDisplayTime usa otro reloj en Safari.
+        break;
+      }
+    }
+    video.requestVideoFrameCallback(trackDelay);
+  }
+
+  // ---------- Sonido ----------
+
+  var AudioCtx = window.AudioContext || window.webkitAudioContext;
+  var audio, gain, playAt = 0, muted = false;
+
+  function openAudio() {
+    if (!AudioCtx) return;
+    if (!audio) {
+      try { audio = new AudioCtx({ sampleRate: 48000, latencyHint: 'interactive' }); } catch (e) { audio = new AudioCtx(); }
+      gain = audio.createGain();
+      gain.gain.value = muted ? 0 : 1;
+      gain.connect(audio.destination);
+    }
+    if (audio.state !== 'running') audio.resume();
+  }
+
+  function onAudio(data, offset) {
+    if (!audio || audio.state !== 'running') return;
+    var now = audio.currentTime;
+    if (playAt < now + 0.01) playAt = now + reserve;    // Se agotó: rehacer la reserva.
+    else if (playAt > now + reserve + 0.1) return;      // Se acumuló: descartar para no ir a destiempo.
+    var pcm = new Int16Array(data, offset), count = pcm.length >> 1;
+    var clip = audio.createBuffer(2, count, 48000);
+    var left = clip.getChannelData(0), right = clip.getChannelData(1);
+    for (var i = 0; i < count; i++) {
+      left[i] = pcm[i * 2] / 32768;
+      right[i] = pcm[i * 2 + 1] / 32768;
+    }
+    var node = audio.createBufferSource();
+    node.buffer = clip;
+    node.connect(gain);
+    node.start(playAt);
+    playAt += count / 48000;
+  }
+
+  // ---------- Conexión ----------
+
+  var socket, retry, lastMessage = 0, connected = false, stopped = false;
+  var problem = 'Conectando…', frames = 0, bytes = 0, showStats = false;
+
+  function connect() {
+    clearTimeout(retry);
+    resetVideo();
+    lastMessage = Date.now();
+    var ws = socket = new WebSocket('ws://' + location.host + '/ws');
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = function () {
+      if (ws !== socket) return;
+      connected = true;
+      problem = null;
+      if (playing) sendInput(JOIN);  // Tras un corte, la consola guarda el mando un minuto.
+    };
+    ws.onmessage = function (event) { if (ws === socket) onMessage(event.data); };
+    ws.onclose = function () { if (ws === socket) reconnect('Sin conexión con la consola'); };
+  }
+
+  function closeSocket() {
+    var ws = socket;
+    socket = null;
+    connected = false;
+    if (ws) ws.close();
+  }
+
+  function reconnect(why) {
+    if (stopped) return;
+    closeSocket();
+    problem = why + '. Reintentando…';
+    clearTimeout(retry);
+    retry = setTimeout(connect, 1500);
+    render();
+  }
+
+  function fatal(why) {
+    stopped = true;
+    closeSocket();
+    problem = why;
+    startButton.hidden = true;
+    render();
+  }
+
+  function onMessage(data) {
+    lastMessage = Date.now();
+    var view = new DataView(data), type = view.getUint32(0, true);
+    var stamp = (view.getUint32(12, true) * 4294967296 + view.getUint32(8, true)) / 1000;
+    if (type === VIDEO || type === AUDIO) noteDelay(type, stamp);
+    if (type === VIDEO) {
+      frames++;
+      bytes += data.byteLength;
+      if (problem) { problem = null; render(); }
+      onFrame(new Uint8Array(data, HEADER), stamp);
+    } else if (type === AUDIO) {
+      onAudio(data, HEADER);
+    } else if (type === CONFIG) {
+      onConfig(new Uint8Array(data, HEADER));
+    } else if (type === ERROR) {
+      problem = 'La consola no pudo capturar (error 0x' + view.getUint32(HEADER + 4, true).toString(16) + ')';
+    } else if (type === FULL) {
+      fatal('Ya hay demasiados dispositivos viendo esta consola. Cierra uno y recarga la página.');
+    } else if (type === PLAYER) {
+      onPlayer(view.getUint32(HEADER, true), view.getUint32(HEADER + 4, true));
+    }
+  }
+
+  // ---------- Jugar ----------
+
+  var JOIN = 1, STATE = 2, LEAVE = 3;
+  var STARTING = 0, READY = 1, BAD_CODE = 2, TOO_MANY = 3, BUSY = 4, WAITING = 5;
+  // Botones del mando en su orden habitual en los navegadores (por posición: el de abajo es B) y sus bits en la consola.
+  var PAD_BITS = [1, 0, 3, 2, 6, 7, 8, 9, 11, 10, 4, 5, 13, 15, 12, 14];
+
+  var playing = false, wasReady = false, code = null, padMessage = null, padTimer;
+  var touchDevice = 'ontouchstart' in window && navigator.maxTouchPoints > 0;
+  var hasGamepad = false, touchButtons = 0, touchSticks = [[0, 0], [0, 0]], lastState = '', lastSent = 0;
+
+  // El QR de la consola trae el código en la dirección. Entrar solo a mirar no crea ningún mando.
+  if (/^#\d{4}$/.test(location.hash)) {
+    code = +location.hash.slice(1);
+    if (history.replaceState) history.replaceState(null, '', location.pathname);
+  }
+
+  function sendInput(type, buttons, axes) {
+    if (!socket || socket.readyState !== 1) return;
+    var view = new DataView(new ArrayBuffer(16));
+    view.setUint16(0, type, true);
+    view.setUint16(2, type === JOIN ? code : 0, true);
+    view.setUint32(4, buttons || 0, true);
+    for (var i = 0; axes && i < 4; i++) view.setInt16(8 + i * 2, axes[i], true);
+    socket.send(view.buffer);
+  }
+
+  function say(message, seconds) {
+    padMessage = message;
+    clearTimeout(padTimer);
+    if (seconds) padTimer = setTimeout(function () { padMessage = null; render(); }, seconds * 1000);
+    render();
+  }
+
+  function setPlaying(on) {
+    playing = on;
+    wasReady = false;
+    $('play').textContent = on ? 'Dejar de jugar' : 'Jugar';
+    layoutControls();
+  }
+
+  function askCode(error) {
+    $('join').hidden = false;
+    $('join-error').hidden = !error;
+    $('join-error').textContent = error || '';
+    $('code').value = '';
+    $('code').focus();
+  }
+
+  function startPlaying() {
+    openAudio();
+    play();
+    startButton.hidden = true;
+    say('Preparando el mando…');
+    setPlaying(true);
+    sendInput(JOIN);
+    wake();
+  }
+
+  function leave(message) {
+    if (playing) sendInput(LEAVE);
+    setPlaying(false);
+    say(message || null, 8);
+  }
+
+  function onPlayer(status, error) {
+    if (!playing) return;
+    if (status === STARTING) {
+      say('Preparando el mando…');
+    } else if (status === READY && wasReady) {
+      say('Mando conectado.', 3);
+    } else if (status === READY) {
+      wasReady = true;
+      say(touchDevice || hasGamepad ? 'Eres el jugador 2. Abre ahora el juego. Si ya estaba abierto, ciérralo y ábrelo otra vez.'
+        : 'Conecta un mando a este dispositivo y pulsa un botón.', 9);
+    } else if (status === WAITING) {
+      say('La consola está eligiendo mandos. Pulsa un botón en ella y después otro aquí.');
+    } else if (status === BAD_CODE) {
+      setPlaying(false);
+      say(null);
+      code = null;
+      askCode('Ese código no es correcto. Mira el que aparece ahora en la consola.');
+    } else {
+      setPlaying(false);
+      say(status === TOO_MANY ? 'Demasiados códigos incorrectos. Espera un minuto.'
+        : status === BUSY ? 'Ya hay otro dispositivo jugando como jugador 2.'
+        : 'La consola no pudo crear el mando (error 0x' + error.toString(16) + ').', 12);
+    }
+  }
+
+  // Los botones en pantalla sobran si hay un mando conectado.
+  function layoutControls() {
+    var show = playing && touchDevice && !hasGamepad;
+    $('controls').hidden = !show;
+    if (!show) { touchButtons = 0; touchSticks = [[0, 0], [0, 0]]; }
+    document.documentElement.className = show ? 'touch' : '';
+    // En iPhone la pantalla completa es la del vídeo, que taparía los botones.
+    var root = document.documentElement;
+    $('full').hidden = show && !(root.requestFullscreen || root.webkitRequestFullscreen);
+  }
+
+  function limit(v) { return Math.max(-1, Math.min(1, v)); }
+
+  // Une lo que haya: mandos conectados y botones en pantalla.
+  function pollInput() {
+    if (!playing) return;
+    var pads = navigator.getGamepads ? navigator.getGamepads() : [], found = false;
+    var buttons = touchButtons, axes = [touchSticks[0][0], touchSticks[0][1], touchSticks[1][0], touchSticks[1][1]], i, j;
+    for (i = 0; i < pads.length; i++) {
+      var pad = pads[i];
+      if (!pad || !pad.connected || pad.buttons.length < 10) continue;
+      found = true;
+      for (j = 0; j < PAD_BITS.length && j < pad.buttons.length; j++) {
+        if (pad.buttons[j].pressed || pad.buttons[j].value > 0.4) buttons |= 1 << PAD_BITS[j];
+      }
+      for (j = 0; j < 4 && j < pad.axes.length; j++) {
+        // Zona muerta pequeña. En los navegadores el eje vertical crece hacia abajo; en la consola, hacia arriba.
+        if (Math.abs(pad.axes[j]) > Math.max(0.1, Math.abs(axes[j]))) axes[j] = j % 2 ? -pad.axes[j] : pad.axes[j];
+      }
+    }
+    if (found !== hasGamepad) {
+      hasGamepad = found;
+      layoutControls();
+      say(found ? 'Mando conectado.' : 'Se desconectó el mando.', 3);
+    }
+    sendState(buttons, axes);
+  }
+
+  function sendState(buttons, axes) {
+    axes = axes.map(function (v) { return Math.round(limit(v) * 32767); });
+    var state = buttons + ',' + axes, now = Date.now();
+    if (state === lastState && now - lastSent < 200) return;
+    lastState = state;
+    lastSent = now;
+    sendInput(STATE, buttons, axes);
+  }
+
+  // Cada dedo manda en el botón que tiene debajo, así que se puede deslizar de uno a otro sin levantarlo.
+  // El que empieza en un stick sigue siendo suyo aunque se salga.
+  function onTouch(event) {
+    event.preventDefault();
+    var bits = 0, sticks = [[0, 0], [0, 0]], i, j;
+    for (i = 0; i < event.touches.length; i++) {
+      var touch = event.touches[i], start = touch.target;
+      var zone = start.closest ? start.closest('.zone') : null;
+      if (zone && (zone.hasAttribute('data-stick') || zone.className.indexOf('dpad') >= 0)) {
+        var rect = zone.getBoundingClientRect(), size = rect.width / 2;
+        var x = (touch.clientX - rect.left) / size - 1, y = 1 - (touch.clientY - rect.top) / size;
+        var length = Math.sqrt(x * x + y * y);
+        if (zone.hasAttribute('data-stick')) {
+          var reach = Math.max(0.6, length);  // A tope con el dedo a poco más de medio recorrido.
+          sticks[+zone.getAttribute('data-stick')] = [x / reach, y / reach];
+        } else if (length > 0.2) {
+          if (y > length * 0.4) bits |= 1 << 13;
+          if (y < -length * 0.4) bits |= 1 << 15;
+          if (x < -length * 0.4) bits |= 1 << 12;
+          if (x > length * 0.4) bits |= 1 << 14;
+        }
+        continue;
+      }
+      var under = document.elementFromPoint(touch.clientX, touch.clientY);
+      if (under && under.hasAttribute('data-bit')) bits |= 1 << under.getAttribute('data-bit');
+    }
+    touchButtons = bits;
+    touchSticks = sticks;
+    var keys = document.querySelectorAll('#controls [data-bit]');
+    for (i = 0; i < keys.length; i++) keys[i].className = keys[i].className.replace(/ ?on$/, '') +
+      (bits & 1 << keys[i].getAttribute('data-bit') ? ' on' : '');
+    var knobs = document.querySelectorAll('.stick i');
+    for (j = 0; j < 2; j++) knobs[j].style.transform = 'translate(' + sticks[j][0] * 50 + '%,' + -sticks[j][1] * 50 + '%)';
+    pollInput();
+  }
+
+  ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(function (name) {
+    $('controls').addEventListener(name, function (event) { event.stopPropagation(); onTouch(event); }, { passive: false });
+  });
+
+  $('play').onclick = function () {
+    if (playing) leave();
+    else if (code === null) askCode();
+    else startPlaying();
+  };
+  $('join-cancel').onclick = function () { $('join').hidden = true; };
+  $('join').querySelector('form').onsubmit = function (event) {
+    event.preventDefault();
+    if (!/^\d{4}$/.test($('code').value)) { askCode('El código tiene 4 cifras.'); return; }
+    code = +$('code').value;
+    $('code').blur();
+    $('join').hidden = true;
+    startPlaying();
+  };
+  window.addEventListener('blur', function () { if (playing) { touchButtons = 0; sendState(0, [0, 0, 0, 0]); } });
+  setInterval(pollInput, 8);
+
+  // ---------- Interfaz ----------
+
+  function render() {
+    var message = problem;
+    if (!message) message = padMessage;
+    if (!message && connected && !frames) message = 'Conectado. Abre un juego que permita grabar vídeo.';
+    if (!message && showStats) {
+      message = frames + ' fps · ' + (bytes * 8 / 1e6).toFixed(1) + ' Mbps';
+      if (shownDelay) message += ' · ' + Math.round(shownDelay) + ' ms de retraso aquí';
+      message += ' · reserva ' + Math.round(reserve * 1000) + ' ms';
+    }
+    statusBox.textContent = message || '';
+    statusBox.hidden = !message;
+  }
+
+  function everySecond() {
+    if (connected && Date.now() - lastMessage > 5000) reconnect('La consola no responde');
+    render();
+    frames = bytes = 0;
+  }
+
+  function toggleFullscreen() {
+    var root = document.documentElement, request = root.requestFullscreen || root.webkitRequestFullscreen;
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    } else if (request) {
+      var p = request.call(root);
+      if (p && p.then) p.then(function () {
+        if (screen.orientation && screen.orientation.lock) return screen.orientation.lock('landscape');
+      }).catch(function () { /* No se puede girar en ordenadores ni TV. */ });
+    } else if (video.webkitEnterFullscreen) {
+      video.webkitEnterFullscreen();  // iPhone
+    }
+  }
+
+  function toggleMute() {
+    muted = !muted;
+    if (gain) gain.gain.value = muted ? 0 : 1;
+    $('mute').setAttribute('aria-pressed', muted);
+  }
+
+  function toggleStats() {
+    showStats = !showStats;
+    $('stats').setAttribute('aria-pressed', showStats);
+    if (!showStats) render();
+  }
+
+  var idleTimer;
+  function wake() {
+    document.body.className = '';
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(function () {
+      if (!startButton.hidden) return;
+      document.body.className = 'idle';
+      if (document.activeElement) document.activeElement.blur();
+    }, 3000);
+  }
+
+  startButton.onclick = function () { openAudio(); play(); startButton.hidden = true; wake(); };
+  $('mute').onclick = toggleMute;
+  $('full').onclick = toggleFullscreen;
+  $('stats').onclick = toggleStats;
+  ['mousemove', 'touchstart', 'click'].forEach(function (name) { document.addEventListener(name, wake); });
+
+  // Mando de la TV: las flechas eligen botón y OK lo pulsa.
+  document.addEventListener('keydown', function (event) {
+    if (!$('join').hidden) {
+      var fields = [$('code'), $('join').querySelector('[type=submit]'), $('join-cancel')];
+      var move = { 38: -1, 40: 1 }[event.keyCode];
+      if (event.keyCode === 27) $('join').hidden = true;
+      else if (move) fields[(fields.indexOf(document.activeElement) + move + 3) % 3].focus();
+      return;
+    }
+    var wasIdle = document.body.className === 'idle';
+    wake();
+    var step = { 37: -1, 39: 1 }[event.keyCode];
+    if (event.keyCode === 13 && !startButton.hidden) startButton.click();
+    else if (event.keyCode === 70) toggleFullscreen();  // F
+    else if (event.keyCode === 77) toggleMute();  // M
+    else if (step || wasIdle) {
+      if (!startButton.hidden) { startButton.focus(); return; }
+      var buttons = [$('play'), $('mute'), $('full'), $('stats')], at = buttons.indexOf(document.activeElement);
+      buttons[at < 0 ? 2 : (at + (step || 0) + 4) % 4].focus();
+      event.preventDefault();
+    }
+  });
+
+  // En segundo plano se suelta la conexión, para no gastar wifi ni ocupar un puesto.
+  var hiddenTimer;
+  document.addEventListener('visibilitychange', function () {
+    clearTimeout(hiddenTimer);
+    if (stopped) return;
+    if (document.hidden) {
+      if (playing) sendState(0, [0, 0, 0, 0]);
+      hiddenTimer = setTimeout(function () {
+        if (document.pictureInPictureElement) return;
+        clearTimeout(retry);
+        closeSocket();
+      }, 5000);
+    } else {
+      if (audio && audio.state !== 'running') audio.resume();
+      if (!socket) connect();
+    }
+  });
+
+  video.addEventListener('waiting', onStall);
+  video.addEventListener('error', function () { if (socket) reconnect('El vídeo se interrumpió'); });
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(trackDelay);
+
+  if (!Source || !window.WebSocket) {
+    fatal('Este navegador no puede mostrar el vídeo. Prueba con otro, o duplica la pantalla de un móvil en la TV.');
+    return;
+  }
+  setInterval(chase, 100);
+  setInterval(everySecond, 1000);
+  wake();
+  connect();
+})();
+</script>
+</body>
+</html>
