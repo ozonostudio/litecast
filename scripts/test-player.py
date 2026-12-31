@@ -100,7 +100,7 @@ def status():
 quiet = status()
 a.send(REPORT, code=123, buttons=40 | 9 << 16, axes=(130, 60, 59, 85))
 time.sleep(0.1)
-check("y enseña el retraso que cuenta cada receptor", quiet == "receptores: 1, calidad 0 kbps, wifi -1\n"
+check("y enseña el retraso que cuenta cada receptor", quiet.startswith("receptores: 1, calidad 0 kbps, wifi -1, sin imagen nueva 0 ms, en cola ") and quiet.count("\n") == 1
       and "imagen 123 ms, sonido 130, reserva 60, 59 fps, saltos 0, pausa 85, llegada 40, vuelta 9, botones 0, paradas 1" in status())
 a.send(QUALITY, code=CODE + 1, buttons=3000)
 refused = a.statuses(0.2) == [BAD_CODE] and "tope de calidad" not in log()

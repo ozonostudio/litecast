@@ -32,12 +32,19 @@ int plat_thread_start(int index, void (*fn)(void *)) {
     return pthread_create(&thread, NULL, trampoline, s);
 }
 
-// El simulador ya manda fotogramas clave a menudo, y su calidad es fija.
+// La calidad del simulador es fija.
 void plat_capture_idle(LcStream stream) {
     (void)stream;
 }
 
+static atomic_bool g_key_wanted;
+
 void plat_video_request_key(void) {
+    atomic_store(&g_key_wanted, true);
+}
+
+bool sim_take_key_request(void) {
+    return atomic_exchange(&g_key_wanted, false);
 }
 
 void plat_video_congested(void) {
@@ -50,6 +57,10 @@ void plat_video_congested(void) {
 }
 
 uint32_t plat_video_kbps(void) {
+    return 0;
+}
+
+uint32_t plat_video_gap_ms(void) {
     return 0;
 }
 

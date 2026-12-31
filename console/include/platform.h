@@ -19,6 +19,7 @@ void plat_capture_idle(LcStream stream);
 void plat_video_request_key(void);
 void plat_video_congested(void);
 uint32_t plat_video_kbps(void);        // Calidad de ahora; 0 si no se sabe
+uint32_t plat_video_gap_ms(void);      // El mayor hueco entre dos imágenes desde la última pregunta
 int plat_wifi_bars(void);              // Señal, de 0 a 3; -1 si no se sabe
 void plat_video_limit(uint32_t kbps);  // Tope de calidad; 0 para el normal
 
@@ -26,7 +27,8 @@ void plat_video_limit(uint32_t kbps);  // Tope de calidad; 0 para el normal
 size_t plat_video_config(void *buf, size_t max);
 
 // Captura la pantalla tal como se ve, en JPEG y sin la grabadora: vale en HOME, en los menús y en cualquier juego.
-// Tarda unas decenas de milisegundos. Devuelve 0 si va bien o un código de error.
+// Tarda unas decenas de milisegundos y carga la consola. Devuelve 0 si va bien o un código de error; con 0 y sin tamaño,
+// ahora no toca.
 uint32_t plat_screen_read(void *buf, size_t max, size_t *size);
 void plat_screen_close(void);  // Hasta la próxima captura
 

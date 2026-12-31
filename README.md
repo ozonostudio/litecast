@@ -4,16 +4,18 @@ Muestra en cualquier pantalla lo que juegas en una Nintendo Switch con custom fi
 Otras personas pueden jugar a la vez desde sus móviles, como mandos de la consola.
 La consola sirve una página web en tu red, así que en la TV, el móvil o el ordenador no hay que instalar nada.
 
-> **Estado: en pruebas en una consola real (Switch Lite).** El juego reconoce al móvil como segundo jugador.
-> Desde la 0.9, LiteCast captura y codifica la imagen por su cuenta, sin la grabadora de la consola. En esa consola, con un menú en
-> pantalla y cuatro receptores a la vez, da 60 imágenes por segundo sin saltos; en una carrera de Mario Kart 8, 59,8 de media, y en HOME, 60.
-> El sonido del juego también se captura sin la grabadora desde la 0.9.1, y en esa carrera llegó sin cortes.
-> Retraso medido con la 0.9.2 en esa consola, con el navegador de un Mac: unas 55 milésimas en la imagen y 60 en el sonido. Varios jugadores a la vez solo están probados contra una consola simulada.
+> **Estado: en pruebas en una sola consola real (Switch Lite).**
+> LiteCast captura la imagen y el sonido por su cuenta, sin la grabadora de la consola: se ve HOME, los menús y los juegos.
+> En carreras de Mario Kart 8, con un móvil mirando por wifi: 60 imágenes por segundo, unas 0,33 s de retraso y cuatro
+> paradas de menos de un segundo en seis minutos. A quien juega se le guarda menos imagen, para que tenga menos retraso, y puede notar más cortes.
+> El juego reconoce al móvil como segundo jugador.
+> **Sin probar todavía:** varios jugadores reales a la vez, smart TV y los otros modelos de Switch.
 
 ## Instalar en la consola
 
 1. Haz una copia de seguridad de la microSD.
-2. Descomprime `dist/LiteCast-switch.zip` en la raíz de la microSD. Tiene que **combinarse** con lo que ya hay.
+2. Descarga `LiteCast-switch.zip` de la [última versión](https://github.com/ozonostudio/litecast/releases/latest) y descomprímelo
+   en la raíz de la microSD. Tiene que **combinarse** con lo que ya hay.
 3. Reinicia la consola y espera unos 15 segundos.
 4. Abre LiteCast en el menú homebrew (Álbum) para ver el QR y la dirección, o en Ultrahand para ver la dirección.
    Desde los dos se enciende y apaga la transmisión.
@@ -22,7 +24,7 @@ La consola sirve una página web en tu red, así que en la TV, el móvil o el or
 `atmosphere` y `switch` enteras. Usa este comando, que solo añade archivos (cambia `NOMBRE` por el de tu tarjeta):
 
 ```bash
-unzip -o dist/LiteCast-switch.zip -d "/Volumes/NOMBRE"
+unzip -o ~/Downloads/LiteCast-switch.zip -d "/Volumes/NOMBRE"
 ```
 
 Si tienes SysDVR, desactívalo para que no compitan por la consola.
@@ -74,7 +76,7 @@ Es el único que hay: sirve para ver y para jugar.
 | Smart TV Samsung o LG | El navegador que trae la TV |
 | Android TV, Google TV, Fire TV | Instala antes un navegador |
 | Apple TV, Chromecast | No tienen navegador: duplica la pantalla de un móvil u ordenador (añade retraso) |
-| Mac, menor retraso | App nativa `dist/LiteCast.app` |
+| Mac, menor retraso | App nativa: hay que compilarla con `scripts/build-app.sh` |
 
 ## Jugar a distancia
 
@@ -105,7 +107,8 @@ Teclas en la página: `F` pantalla completa, `M` silenciar. Con el mando de la T
 ## Límites
 
 - Imagen a 1280×720 y hasta 60 fps, en HOME, los menús y los juegos. La calidad baja sola si la red no da abasto.
-- Al despertar la consola, la imagen tarda un par de segundos en volver.
+- Mientras la consola duerme no se captura ni se envía imagen: la página lo dice, y al despertarla la imagen vuelve sola.
+- Al abrir o cerrar un juego, la imagen se para 3 segundos: es a propósito, para no bloquear la consola.
 - El sonido es el del juego: en HOME no se oye nada.
 - Un dispositivo con mal wifi pierde imágenes él solo; los demás no lo notan.
 - Cualquiera en tu wifi puede ver la imagen, aunque para jugar hace falta el código: no lo uses en redes públicas.
@@ -122,7 +125,7 @@ Las últimas líneas se leen también por wifi, en `http://IP/registro`.
 |---|---|
 | `console/` | Módulo de sistema: captura, servidor web y WebSocket. `web/player.html` es el reproductor |
 | `console/protocol/protocol.h` | Protocolo entre la consola y los receptores |
-| `console/code/` | El código de 8 números |
+| `console/code/` | El código de 8 números, y cómo se sabe que la consola duerme |
 | `docs/` | La página que pide ese código, para GitHub Pages |
 | `console/pads/` | Cuándo se conecta y se recupera cada mando virtual. Las llamadas al sistema están en `source/pads_nx.c` |
 | `console/video/` | Cabecera H.264 de baja latencia |
@@ -143,7 +146,7 @@ Las últimas líneas se leen también por wifi, en `http://IP/registro`.
 ./scripts/watch-delay.py IP 30   # retraso real de cada dispositivo conectado (lo enseña http://IP/estado)
 ./scripts/build-app.sh       # dist/LiteCast.app (necesita Xcode)
 swift run -c release litecast-sim   # consola simulada en http://localhost:8080 (--fps 60 para probar a 60)
-./scripts/test-stream.sh     # pruebas de red, unos 20 s
+./scripts/test-stream.sh     # pruebas de red, menos de un minuto
 swift test                   # pruebas unitarias
 ```
 

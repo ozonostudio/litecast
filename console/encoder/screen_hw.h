@@ -14,5 +14,5 @@ typedef struct {
 Result hw_screen_open(HwScreen *screen, HwEngine *vic);
 void hw_screen_close(HwScreen *screen, HwEngine *vic);
 // Vuelve cuando la imagen está completa: unos 5 ms si se pide justo al cambiar la pantalla.
-Result hw_screen_capture(ViLayerStack stack, u64 timeout_ns);
+Result hw_screen_capture(u32 slot, ViLayerStack stack, u64 timeout_ns);
 Result hw_screen_convert(HwScreen *screen, HwConverter *converter, HwEngine *vic, u32 slot, const HwBuffer *output, u32 *us);

@@ -11,6 +11,7 @@
 #define REG_INCR_SYNCPT         0x0
 #define WHEN_DONE               (1u << 8)
 #define TIMEOUT_US              1000000
+#define PATIENCE                120  // Esperas seguidas
 
 #define COMMANDS_SIZE 0x4000
 
@@ -119,7 +120,12 @@ Result hw_run(HwEngine *engine, u32 *us) {
     Result rc = nvioctlChannel_Submit(engine->channel.fd, &commands, 1, no_relocs, no_shifts, 0, &incr, 1, &fence, 1);
     if (R_FAILED(rc))
         return rc;
-    rc = nvFenceWait(&fence, TIMEOUT_US);
+    // Al cerrar un juego el chip puede quedarse parado muchos segundos y luego seguir. Medido: cerrarlo a medias bloquea la
+    // consola entera, así que se espera.
+    const Result late = MAKERESULT(Module_LibnxNvidia, LibnxNvidiaError_Timeout);
+    rc = late;
+    for (int i = 0; i < PATIENCE && rc == late; i++)
+        rc = nvFenceWait(&fence, TIMEOUT_US);
     *us = (u32)(armTicksToNs(armGetSystemTick() - start) / 1000);
     engine->dead = R_FAILED(rc);
     return rc;

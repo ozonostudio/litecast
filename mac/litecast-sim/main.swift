@@ -21,6 +21,8 @@ func argument(_ name: String) -> Int? {
 }
 
 let fps = argument("--fps") ?? 30
+let asleepFrom = argument("--asleep-from")  // Duerme cuatro segundos
+let launched = nowMicros()
 
 func nowMicros() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1000 }
 
@@ -56,6 +58,7 @@ var videoConfig = Data()
 public func simCaptureRead(_ stream: LcStream, _ buf: UnsafeMutableRawPointer, _ max: Int,
                            _ size: UnsafeMutablePointer<Int>, _ ts: UnsafeMutablePointer<UInt64>) -> UInt32 {
     let (data, stamp) = (stream == LcStreamVideo ? videoQueue : audioQueue).pop()
+    if data.isEmpty { return LC_ASLEEP }
     guard data.count <= max else { return 0xCD4 }  // El mismo error que da la consola.
     data.copyBytes(to: buf.assumingMemoryBound(to: UInt8.self), count: data.count)
     size.pointee = data.count
@@ -105,7 +108,7 @@ var screenCount = 0
 final class PatternEncoder {
     static let width = 1280, height = 720
     private var session: VTCompressionSession!
-    private var frame = 0
+    private var frame = 0, sinceKey = 0
     private let startCode = Data([0, 0, 0, 1])
 
     init() {
@@ -117,7 +120,7 @@ final class PatternEncoder {
             kVTCompressionPropertyKey_RealTime: true,
             kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_High_AutoLevel,
             kVTCompressionPropertyKey_AllowFrameReordering: false,
-            kVTCompressionPropertyKey_MaxKeyFrameInterval: fps,
+            kVTCompressionPropertyKey_MaxKeyFrameInterval: 4 * fps,  // Como la consola: el resto, cuando se piden
             kVTCompressionPropertyKey_AverageBitRate: 8_000_000,
             kVTCompressionPropertyKey_ExpectedFrameRate: fps,
         ]
@@ -126,11 +129,18 @@ final class PatternEncoder {
 
     func encodeNext() {
         let ts = nowMicros()
+        if let from = asleepFrom, (from..<from + 4).contains(Int((ts - launched) / 1_000_000)) {
+            videoQueue.push(Data(), ts)
+            return
+        }
         guard let image = Self.draw("PRUEBA", frame) else { return }
         frame += 1
+        sinceKey += 1
+        let key = sinceKey >= 20 && sim_take_key_request()
+        if key { sinceKey = 0 }
         VTCompressionSessionEncodeFrame(
             session, imageBuffer: image, presentationTimeStamp: CMTime(value: CMTimeValue(ts), timescale: 1_000_000),
-            duration: .invalid, frameProperties: nil, infoFlagsOut: nil) { [startCode] status, _, sample in
+            duration: .invalid, frameProperties: key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil, infoFlagsOut: nil) { [startCode] status, _, sample in
             guard status == noErr, let sample, let block = sample.dataBuffer, let format = sample.formatDescription
             else { return }
             var config = Data()

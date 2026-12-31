@@ -88,3 +88,49 @@ final class CodeTests: XCTestCase {
         XCTAssertEqual(String(cString: out), "0123 4567")
     }
 }
+
+final class SleepTests: XCTestCase {
+    /// Una pregunta cada 250 ms; devuelve lo que se contestó a cada una.
+    private func ask(_ watch: inout SleepWatch, _ state: UInt32, sound: Bool, ms: UInt32, now: inout UInt32) -> [Bool] {
+        (0..<ms / 250).map { _ in
+            now &+= 250
+            return sleep_watch(&watch, state, sound, now)
+        }
+    }
+
+    func testNothingIsAssumedUntilSoundIsHeard() {
+        var watch = SleepWatch(), now: UInt32 = 0
+        for state: UInt32 in [3, 0, 4, 3] {
+            XCTAssertFalse(ask(&watch, state, sound: false, ms: 5000, now: &now).contains(true))
+        }
+    }
+
+    func testSleepsAndWakesAtOnce() {
+        var watch = SleepWatch(), now = UInt32.max - 3000  // El reloj da la vuelta por el medio.
+        XCTAssertFalse(ask(&watch, 3, sound: true, ms: 5000, now: &now).contains(true))
+        for state: UInt32 in [2, 0, 4] {
+            XCTAssertFalse(ask(&watch, state, sound: false, ms: 60000, now: &now).contains(false))
+            XCTAssertFalse(ask(&watch, 3, sound: false, ms: 5000, now: &now).contains(true))
+        }
+    }
+
+    func testLastSoundDoesNotKeepItAwake() {
+        var watch = SleepWatch(), now: UInt32 = 0
+        _ = ask(&watch, 3, sound: true, ms: 5000, now: &now)
+        _ = ask(&watch, 4, sound: true, ms: 750, now: &now)
+        XCTAssertFalse(ask(&watch, 4, sound: false, ms: 5000, now: &now).contains(false))
+    }
+
+    func testSoundCorrectsAMistake() {
+        var watch = SleepWatch(), now: UInt32 = 0
+        _ = ask(&watch, 3, sound: true, ms: 5000, now: &now)
+        XCTAssertEqual(ask(&watch, 1, sound: true, ms: 2000, now: &now).filter { $0 }.count, 4)
+        XCTAssertFalse(ask(&watch, 1, sound: false, ms: 5000, now: &now).contains(true))
+    }
+
+    func testStrangeStateIsNotSleep() {
+        var watch = SleepWatch(), now: UInt32 = 0
+        _ = ask(&watch, 3, sound: true, ms: 5000, now: &now)
+        XCTAssertFalse(ask(&watch, 0xFFFF_FFFF, sound: false, ms: 5000, now: &now).contains(true))
+    }
+}

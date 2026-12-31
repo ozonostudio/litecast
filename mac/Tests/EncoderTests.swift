@@ -176,7 +176,8 @@ final class EncoderTests: XCTestCase {
     func testRateReachesTheTarget() {
         var rate = EncRate(), highest: Float = 0
         enc_rate_init(&rate, 12_000_000)
-        _ = stream(&rate, cost: 8e6, frames: 120, highest: &highest)
+        XCTAssertEqual(rate.bitrate, 6e6, accuracy: 1e5)  // Empieza a media calidad, para no atascar el wifi
+        _ = stream(&rate, cost: 8e6, frames: 60 * 40, highest: &highest)
         let speed = stream(&rate, cost: 8e6, frames: 300, highest: &highest)
         XCTAssertEqual(speed, 12e6, accuracy: 2e6)
     }
@@ -196,7 +197,7 @@ final class EncoderTests: XCTestCase {
     func testRateLowersForSlowReceivers() {
         var rate = EncRate(), highest: Float = 0
         enc_rate_init(&rate, 12_000_000)
-        _ = stream(&rate, cost: 8e6, frames: 120, highest: &highest)
+        _ = stream(&rate, cost: 8e6, frames: 60 * 40, highest: &highest)
         enc_rate_slow(&rate)
         enc_rate_slow(&rate)  // Seguidas cuentan como una
         XCTAssertEqual(rate.bitrate, 12e6 * 0.7, accuracy: 1e5)
@@ -204,23 +205,23 @@ final class EncoderTests: XCTestCase {
             _ = stream(&rate, cost: 8e6, frames: 30, highest: &highest)
             enc_rate_slow(&rate)
         }
-        XCTAssertGreaterThanOrEqual(rate.bitrate, 2e6)
-        XCTAssertLessThan(rate.bitrate, 2.5e6)
-        // Con lo que ya se atascó no se vuelve a probar en un minuto, pero al final se recupera del todo.
-        _ = stream(&rate, cost: 8e6, frames: 60 * 60, highest: &highest)
-        XCTAssertLessThan(rate.bitrate, 6e6)
-        _ = stream(&rate, cost: 8e6, frames: 60 * 300, highest: &highest)
+        XCTAssertGreaterThanOrEqual(rate.bitrate, 3e6)
+        XCTAssertLessThan(rate.bitrate, 3.5e6)
+        // Con lo que ya se atascó no se vuelve a probar enseguida, pero al final se recupera del todo.
+        _ = stream(&rate, cost: 8e6, frames: 60 * 30, highest: &highest)
+        XCTAssertLessThan(rate.bitrate, 7e6)
+        _ = stream(&rate, cost: 8e6, frames: 60 * 120, highest: &highest)
         XCTAssertEqual(rate.bitrate, 12e6, accuracy: 1e5)
     }
 
     func testOneStallDoesNotComeBackToTheRateThatStalled() {
         var rate = EncRate(), highest: Float = 0
         enc_rate_init(&rate, 12_000_000)
-        _ = stream(&rate, cost: 8e6, frames: 120, highest: &highest)
+        _ = stream(&rate, cost: 8e6, frames: 60 * 40, highest: &highest)
         enc_rate_slow(&rate)
         _ = stream(&rate, cost: 8e6, frames: 60 * 15, highest: &highest)
         XCTAssertGreaterThan(rate.bitrate, 10e6)
-        XCTAssertLessThan(rate.bitrate, 11.2e6)
+        XCTAssertLessThan(rate.bitrate, 11.8e6)
     }
 
     func testKeyFramesFitTheirBudget() {
@@ -244,6 +245,6 @@ final class EncoderTests: XCTestCase {
         XCTAssertEqual(rate.bitrate, 6_000_000)
         XCTAssertEqual(rate.cost, cost)
         enc_rate_limit(&rate, 100)  // Nunca por debajo del mínimo
-        XCTAssertEqual(rate.max_bitrate, 2_000_000)
+        XCTAssertEqual(rate.max_bitrate, 3_000_000)
     }
 }

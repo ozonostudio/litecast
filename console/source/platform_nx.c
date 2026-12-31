@@ -4,6 +4,8 @@
 #include "capture_nx.h"
 #include "connect_code.h"
 #include "log_tail.h"
+#include "protocol.h"
+#include "sleep_watch.h"
 #include "sound_nx.h"
 
 #include <stdatomic.h>
@@ -12,7 +14,13 @@
 #include <stdio.h>
 #include <string.h>
 
-#define RETRY_MS 300  // Al despertar la consola, la pantalla tarda un par de segundos en dejarse capturar.
+#define RETRY_MS     300   // Al despertar la consola, la pantalla tarda un par de segundos en dejarse capturar. Se dobla cada vez
+#define RETRY_MAX_MS 5000
+#define SETTLE_MS    3000  // Sin tocar el chip de vídeo al abrir o cerrar un juego
+
+#define POWER_MS     250   // Cada cuánto se pregunta si la consola duerme
+#define SOUND_NOW_MS 500   // Hace menos que esto que llegó sonido: el juego está sonando
+#define POWER_LOST_MS 5000 // Si no contesta en este tiempo, se sigue como si estuviera despierta
 
 #define LOG_DIR  "/config/litecast"
 #define LOG_PATH LOG_DIR "/log.txt"
@@ -47,7 +55,7 @@ void platform_log_close(void) {
 }
 
 void plat_log(const char *fmt, ...) {
-    char line[160];
+    char line[240];
     int prefix = snprintf(line, sizeof(line), "[%6llu s] ",
                           (unsigned long long)(armTicksToNs(armGetSystemTick()) / 1000000000ULL));
     va_list args;
@@ -121,21 +129,136 @@ void plat_show_code(void) {
     replace_file(STATUS_PATH, text, len);
 }
 
+// Al abrir o cerrar un juego, la consola reparte otra vez el chip de vídeo y la pantalla. Medido: un trabajo de LiteCast a
+// medias en ese momento lo dejó parado 19 s, con la consola bloqueada, y pedir entonces la pantalla la deja sin contestar.
+// Así que se suelta todo en cuanto cambia el juego y se vuelve un poco después. También se vigila cuando no mira nadie, para
+// que quien se conecte en mal momento espere.
+static atomic_bool g_changing = true;
+
+static void watch_app(bool keep_open) {
+    static u64 app;
+    static u32 since_ms;
+    static bool open, known;
+    u64 now_app = 0;
+    if (!open)
+        open = R_SUCCEEDED(pmdmntInitialize());
+    if (!open || R_FAILED(pmdmntGetApplicationProcessId(&now_app)))
+        now_app = 0;
+    if (open && !keep_open) {  // El servicio admite muy pocos programas a la vez.
+        pmdmntExit();
+        open = false;
+    }
+    const u32 now = plat_now_ms();
+    if (!known || now_app != app) {
+        atomic_store(&g_changing, true);
+        own_video_close();
+        if (known)
+            plat_log("cambio de juego (%s): la imagen para %d s", now_app ? "se abre" : "se cierra", SETTLE_MS / 1000);
+        since_ms = now;
+    } else if (now - since_ms > SETTLE_MS) {
+        atomic_store(&g_changing, false);
+    }
+    known = true;
+    app = now_app;
+}
+
+// Dormida, la consola puede seguir en marcha minutos enteros, y capturar entonces solo gasta batería. Aquí solo se le pregunta
+// en qué estado está (spsm, GetCurrentState): no se participa en su forma de dormirse, para no poder bloquearla. Ultrahand usa
+// este servicio para reiniciar, así que se suelta cada vez. En su propio hilo: si no contestara, la imagen no debe esperarla.
+static Thread g_power_thread;
+static u8 g_power_stack[0x4000] __attribute__((aligned(0x1000)));
+static atomic_bool g_asleep;
+static atomic_uint g_sound_ms;   // La última vez que llegó sonido; 0 si nunca
+static atomic_uint g_asking_ms;  // Desde cuándo espera la respuesta; 0 si no espera
+
+static bool asleep(void) {
+    const u32 asking = atomic_load(&g_asking_ms);
+    return atomic_load(&g_asleep) && (!asking || plat_now_ms() - asking < POWER_LOST_MS);
+}
+
+static void power_thread(void *arg) {
+    (void)arg;
+    SleepWatch watch = { 0 };
+    u32 last = UINT32_MAX;
+    Result failed = 0;
+    for (;; plat_sleep_ms(POWER_MS)) {
+        const u32 now = plat_now_ms(), heard = atomic_load(&g_sound_ms);
+        u32 state = 0;
+        atomic_store(&g_asking_ms, now ? now : 1);
+        Result rc = spsmInitialize();
+        if (R_SUCCEEDED(rc)) {
+            rc = serviceDispatchOut(spsmGetServiceSession(), 0, state);
+            spsmExit();
+        }
+        atomic_store(&g_asking_ms, 0);
+        if (R_FAILED(rc) && rc != failed)
+            plat_log("no se sabe si la consola duerme: 0x%x", rc);
+        failed = rc;
+        const bool sleeping = R_SUCCEEDED(rc) && sleep_watch(&watch, state, heard && now - heard < SOUND_NOW_MS, now);
+        if (R_SUCCEEDED(rc) && state != last) {
+            plat_log("estado de energia: %u", state);
+            last = state;
+        }
+        if (sleeping != atomic_exchange(&g_asleep, sleeping))
+            plat_log("la consola %s", sleeping ? "duerme: se deja de capturar" : "ha despertado");
+    }
+}
+
+void platform_watch_sleep(void) {
+    Result rc = threadCreate(&g_power_thread, power_thread, NULL, g_power_stack, sizeof(g_power_stack), 0x2B, 3);
+    if (R_SUCCEEDED(rc))
+        rc = threadStart(&g_power_thread);
+    if (R_FAILED(rc))
+        plat_log("no se vigila si la consola duerme: 0x%x", rc);
+}
+
 // Nunca se recurre a la grabadora de la consola (grc:d): fuera de un juego que deje grabar no contesta, y quien la espera se
-// queda colgado hasta que se reinicia la consola. Si la captura falla, se vuelve a intentar.
+// queda colgado hasta que se reinicia la consola. Si la captura falla, se reintenta cada vez más despacio.
 uint32_t plat_capture_read(LcStream stream, void *buf, size_t max, size_t *size, uint64_t *timestamp_us) {
+    static u32 waits_ms[2];
     u64 ts = 0;
+    if (stream == LcStreamVideo) {
+        watch_app(true);
+        if (asleep()) {
+            own_video_close();
+            waits_ms[stream] = 0;
+            *size = 0;
+            plat_sleep_ms(100);
+            return LC_ASLEEP;
+        }
+        if (atomic_load(&g_changing)) {
+            *size = 0;
+            plat_sleep_ms(20);
+            return 0;
+        }
+    }
     const Result rc = stream == LcStreamVideo ? own_video_read(buf, max, size, &ts) : own_sound_read(buf, max, size, &ts);
     *timestamp_us = ts;
-    if (R_FAILED(rc))
+    u32 *wait_ms = &waits_ms[stream];
+    if (R_SUCCEEDED(rc)) {
+        if (stream == LcStreamAudio && *size)
+            atomic_store(&g_sound_ms, plat_now_ms());
+        *wait_ms = 0;
+        return 0;
+    }
+    if (stream == LcStreamVideo && own_video_unready()) {
         plat_sleep_ms(RETRY_MS);
+        return rc;
+    }
+    *wait_ms = !*wait_ms ? RETRY_MS : *wait_ms * 2 < RETRY_MAX_MS ? *wait_ms * 2 : RETRY_MAX_MS;
+    plat_sleep_ms(*wait_ms);
     return rc;
 }
 
 void plat_capture_idle(LcStream stream) {
-    if (stream == LcStreamVideo)
+    static u32 watched_ms;
+    if (stream == LcStreamVideo) {
         own_video_close();
-    else
+        if (plat_now_ms() - watched_ms > 1000) {
+            watch_app(false);
+            watched_ms = plat_now_ms();
+        }
+    } else
         own_sound_close();
 }
 
@@ -145,6 +268,10 @@ void plat_video_request_key(void) {
 
 uint32_t plat_video_kbps(void) {
     return own_video_kbps();
+}
+
+uint32_t plat_video_gap_ms(void) {
+    return own_video_gap_ms();
 }
 
 int plat_wifi_bars(void) {
@@ -171,24 +298,31 @@ size_t plat_video_config(void *buf, size_t max) {
 
 static bool g_screen_open;
 
+void plat_screen_close(void) {
+    if (g_screen_open)
+        capsscExit();
+    g_screen_open = false;
+}
+
 uint32_t plat_screen_read(void *buf, size_t max, size_t *size) {
+    if (asleep() || atomic_load(&g_changing) || !own_video_troubled()) {
+        plat_screen_close();
+        return 0;
+    }
     if (!g_screen_open) {
         Result rc = capsscInitialize();
         if (R_FAILED(rc))
             return rc;
         g_screen_open = true;
     }
+    if (!own_video_pause())
+        return 0;
     u64 jpeg_size = 0;
     Result rc = capsscCaptureJpegScreenShot(&jpeg_size, buf, max, ViLayerStack_Screenshot, 1000000000);
+    own_video_resume();
     if (R_SUCCEEDED(rc))
         *size = jpeg_size;
     return rc;
-}
-
-void plat_screen_close(void) {
-    if (g_screen_open)
-        capsscExit();
-    g_screen_open = false;
 }
 
 int plat_thread_start(int thread, void (*fn)(void *)) {

@@ -4,10 +4,12 @@
 #include <string.h>
 
 #define FIRST_QP    30
-#define MIN_BITRATE 2000000.0f
+#define MIN_BITRATE 3000000.0f  // Con menos, un juego en movimiento se ve borroso y los cortes siguen: el wifi calla del todo
+#define FIRST_BITRATE 6000000.0f // Medido: empezar al máximo atasca el wifi de la consola en los primeros segundos
+#define ONCE_S      2          // Un corte cuenta una vez, aunque se note en varios fotogramas seguidos
 #define KEY_FRAMES  4          // Cuántos fotogramas normales puede ocupar uno clave: uno enorme vuelve a atascar el wifi
 #define RISE_S      60         // Lo que tarda en volver de cero al techo...
-#define CEILING_S   300        // ...y el techo, en volver al máximo
+#define CEILING_S   120        // ...y el techo, en volver al máximo
 
 static float between(float value, float low, float high) {
     return value < low ? low : value > high ? high : value;
@@ -15,7 +17,9 @@ static float between(float value, float low, float high) {
 
 void enc_rate_init(EncRate *rate, uint32_t bitrate) {
     memset(rate, 0, sizeof(*rate));
-    rate->bitrate = rate->max_bitrate = rate->ceiling = (float)bitrate;
+    rate->max_bitrate = rate->ceiling = (float)bitrate;
+    rate->bitrate = between(FIRST_BITRATE, MIN_BITRATE, rate->max_bitrate);
+    rate->since_slow = ONCE_S * ENC_RATE_FPS;
     rate->qp = FIRST_QP;
 }
 
@@ -54,7 +58,7 @@ void enc_rate_limit(EncRate *rate, uint32_t bitrate) {
 }
 
 void enc_rate_slow(EncRate *rate) {
-    if (rate->since_slow < ENC_RATE_FPS / 2)
+    if (rate->since_slow < ONCE_S * ENC_RATE_FPS)
         return;  // Aún no se ha notado la bajada anterior
     rate->since_slow = 0;
     // Con lo que se atascó no se vuelve a probar enseguida: si no, la imagen se pararía una y otra vez.

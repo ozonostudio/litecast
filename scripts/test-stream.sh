@@ -44,11 +44,19 @@ home() {
     check "todo en la misma conexión" $(( $(num "$OUT/home" conexiones) == 1 ))
     [ "$(grep -c "pantalla: .* capturas" "$OUT/home.log")" -ge 1 ]; check "la consola anota cuántas capturas hizo" $((! $?))
 }
+asleep() {
+    sim 9118 --asleep-from 4 > "$OUT/asleep.log"
+    probe 12 9118 > "$OUT/asleep"
+    kill $SIM
+    grep -q "error de captura 1: 0xffffffff" "$OUT/asleep"; check "al dormir la consola se avisa a quien mira" $((! $?))
+    n=$(num "$OUT/asleep" decodificados); check "dormida no manda imagen y al despertar vuelve ($n fotogramas)" $((n >= 180 && n <= 270))
+    check "sin imágenes rotas y en la misma conexión" $(( $(num "$OUT/asleep" errores) == 0 && $(num "$OUT/asleep" conexiones) == 1 ))
+}
 glitches() {
     sim 9116 --no-game 600 --screen-glitch > "$OUT/glitches.log"
     probe 6 9116 > "$OUT/glitches"
     kill $SIM
-    n=$(num "$OUT/glitches" "capturas de pantalla"); check "si falla alguna captura suelta, la imagen no se para ($n en 6 s)" $((n >= 55))
+    n=$(num "$OUT/glitches" "capturas de pantalla"); check "si falla alguna captura suelta, la imagen no se para, y luego afloja ($n en 6 s)" $((n >= 45 && n <= 75))
     ! grep -q "error de captura" "$OUT/glitches" && [ "$(grep -c "captura de pantalla: error" "$OUT/glitches.log")" -eq 1 ]
     check "y no se avisa a nadie, solo una vez en el registro" $((! $?))
 }
@@ -102,8 +110,8 @@ player() {
 }
 
 slow() {
-    sim 9108 > "$OUT/slow.log"
-    python3 -I scripts/test-slow.py 9108 30 || echo "FALLO scripts/test-slow.py se interrumpió"
+    sim 9108 --code 87654321 > "$OUT/slow.log"
+    python3 -I scripts/test-slow.py 9108 30 87654321 || echo "FALLO scripts/test-slow.py se interrumpió"
     kill $SIM
     check "con un receptor lento baja la calidad" $(( $(grep -c "el wifi se atasca" "$OUT/slow.log") > 0 ))
 }
@@ -113,8 +121,8 @@ slow_home() {
     kill $SIM
 }
 slow60() {
-    sim 9109 --fps 60 >/dev/null
-    python3 -I scripts/test-slow.py 9109 60 || echo "FALLO scripts/test-slow.py se interrumpió"
+    sim 9109 --fps 60 --code 87654321 >/dev/null
+    python3 -I scripts/test-slow.py 9109 60 87654321 || echo "FALLO scripts/test-slow.py se interrumpió"
     kill $SIM
 }
 fast() {
@@ -126,7 +134,7 @@ fast() {
 }
 
 # Las que miden tiempos van aparte: con todas a la vez, el Mac no da abasto y fallan sin que haya nada mal.
-for group in "basic no_game home glitches no_screen several hostile restart player" "slow slow60 slow_home fast"; do
+for group in "basic no_game home asleep glitches no_screen several hostile restart player" "slow slow60 slow_home fast"; do
     PIDS=()
     for t in $group; do $t > "$OUT/$t.result" 2>"$OUT/$t.err" & PIDS+=($!); done
     wait "${PIDS[@]}"

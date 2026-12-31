@@ -139,7 +139,7 @@ button.main:active { background: #b80022; }
 <video id="video" muted autoplay playsinline webkit-playsinline disableremoteplayback></video>
 <canvas id="screen" width="1280" height="720" hidden></canvas>
 <div id="me" hidden></div>
-<div id="wifi" role="status" hidden>Wifi lento</div>
+<div id="wifi" role="status" hidden>Cortes de wifi con la consola</div>
 <div id="status" role="status" hidden></div>
 <div id="bar" hidden>
   <button id="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10a5 5 0 0 1 5 5.4l-.4 3.4a2.4 2.4 0 0 1-4.3 1.1L15.5 15h-7l-1.8 1.9a2.4 2.4 0 0 1-4.3-1.1L2 12.4A5 5 0 0 1 7 7zM8 9.5v3M6.5 11h3M15.5 11h.01M17.5 11h.01"/></svg><span id="play-text">Jugar</span></button>
@@ -312,10 +312,12 @@ button.main:active { background: #b80022; }
     if (!buffer || buffer.updating || source.readyState !== 'open') return;
     var ranges = buffer.buffered;
     try {
-      // El navegador borra hasta el siguiente fotograma clave, así que tiene que ser uno que ya se haya visto.
-      while (keys.length > 1 && keys[1] < video.currentTime - 1) keys.shift();
-      if (ranges.length && keys[0] - ranges.start(0) > 5 && keys[0] < video.currentTime - 1) {
-        buffer.remove(0, keys[0]);
+      // Con margen de sobra: borrar justo hasta un fotograma clave quita en Safari también ese y todo lo que falta por ver.
+      // Visto en un móvil real: la imagen se paraba hasta el siguiente.
+      if (ranges.length && video.currentTime - ranges.start(0) > 20) {
+        buffer.remove(0, video.currentTime - 8);
+        removedAt = performance.now();
+        while (keys.length > 1 && keys[1] < video.currentTime - 8) keys.shift();
       } else if (queue.length) {
         buffer.appendBuffer(join(queue));
         queue = [];
@@ -350,7 +352,10 @@ button.main:active { background: #b80022; }
     // Línea de tiempo propia y continua: si el juego se detiene, el vídeo espera en vez de dejar huecos.
     var ticks = Math.round(frameMs * TIMESCALE / 1000);
     var isKey = (nal[0] & 31) === 5;
-    if (isKey) keys.push(nextTicks / TIMESCALE);
+    if (isKey) {
+      keys.push(nextTicks / TIMESCALE);
+      keyAt = lastArrival;
+    }
     queue.push(frameSegment(frameIndex++, nextTicks, ticks, nal, isKey));
     nextTicks += ticks;
     pump();
@@ -396,8 +401,10 @@ button.main:active { background: #b80022; }
   // ---------- Reserva ----------
 
   // Segundos de vídeo y sonido que se guardan para que los altibajos del wifi no corten la imagen.
-  // Es lo justo para los retrasos de los últimos 30 s: con buen wifi baja, con malo sube.
-  var MAX_RESERVE = 0.25;
+  // Es lo justo para los últimos retrasos: con buen wifi baja, con malo sube.
+  // Medido en una consola real: en plena carrera su wifi calla a ratos, casi siempre menos de 0,3 s y a veces hasta 0,8.
+  // Quien solo mira puede esperar eso; la consola le guarda las imágenes ese mismo tiempo (LATE_WATCHING_MS).
+  var MAX_RESERVE = 0.25, MAX_WATCHING = 0.8, MIN_WATCHING = 0.3;
   var reserve = 0.1, cushion = 0, delays, delaysSince;
 
   function resetDelays() {
@@ -412,14 +419,14 @@ button.main:active { background: #b80022; }
     var d = delays[type];
     if (!d || Math.abs(delay - d.last) > 2000) d = delays[type] = { slots: [] };
     d.last = delay;
-    var slot = d.slots[second % 30];
-    if (!slot || slot.second !== second) slot = d.slots[second % 30] = { second: second, low: delay, high: delay };
+    var slot = d.slots[second % 60];
+    if (!slot || slot.second !== second) slot = d.slots[second % 60] = { second: second, low: delay, high: delay };
     slot.low = Math.min(slot.low, delay);
     slot.high = Math.max(slot.high, delay);
   }
 
   function variation(type) {
-    var d = delays[type], low = Infinity, highs = [], oldest = Math.floor(performance.now() / 1000) - 30;
+    var d = delays[type], low = Infinity, highs = [], oldest = Math.floor(performance.now() / 1000) - (playing ? 30 : 60);
     if (!d) return 0;
     d.slots.forEach(function (slot) {
       if (slot.second <= oldest) return;
@@ -427,8 +434,9 @@ button.main:active { background: #b80022; }
       highs.push(slot.high);
     });
     highs.sort(function (a, b) { return b - a; });
-    // El segundo peor: un pico aislado no merece jugar 30 s con más retraso.
-    return highs.length > 1 ? (highs[1] - low) / 1000 : 0;
+    // Jugando, el segundo peor: un pico aislado no merece 30 s con más retraso. Mirando, el peor del último minuto.
+    var worst = highs[playing ? 1 : 0];
+    return worst === undefined ? 0 : (worst - low) / 1000;
   }
 
   function neededReserve() {
@@ -437,8 +445,10 @@ button.main:active { background: #b80022; }
 
   function updateReserve() {
     cushion = Math.max(0, cushion - 0.00001);  // Se va quitando muy despacio, 6 ms por minuto, por si ya no hace falta.
-    var target = Math.min(MAX_RESERVE, neededReserve() + cushion);
-    reserve = target > reserve ? target : Math.max(target, reserve - 0.002);  // Sube de golpe y baja 20 ms por segundo.
+    var target = neededReserve() + cushion;
+    target = playing ? Math.min(MAX_RESERVE, target) : Math.max(MIN_WATCHING, Math.min(MAX_WATCHING, target));
+    reserve = target > reserve ? target : Math.max(target, reserve - 0.002);  // Sube de golpe y baja 20 ms por segundo...
+    if (playing) reserve = Math.min(reserve, MAX_RESERVE);  // ...salvo al empezar a jugar, que baja ya.
   }
 
   // Un corte que el wifi no explica: este dispositivo necesita más margen, y se le deja.
@@ -451,9 +461,25 @@ button.main:active { background: #b80022; }
 
   function jumpTo(time) {
     video.currentTime = time;
-    settledAt = performance.now();
+    settledAt = jumpedAt = performance.now();
     lags = [];
     rate = 1;
+  }
+
+  // Saltar a una imagen cualquiera obliga a rehacer todas desde la última completa, que puede ser de hace 15 s. Un móvil no
+  // llega a tiempo, vuelve a saltar y se queda parado hasta la siguiente completa. Así que solo se salta cerca de una.
+  var MAX_REDO = 0.25, askedKeyAt = 0;
+  function catchUp(end, start) {
+    var target = end - reserve, i;
+    for (i = keys.length - 1; i >= 0; i--) {
+      if (keys[i] > target + 0.01) continue;
+      if (keys[i] < start - 0.05 || (keys[i] < video.currentTime + 0.05 && target - keys[i] > MAX_REDO)) break;
+      jumpTo(Math.max(keys[i] + 0.002, Math.min(target, keys[i] + MAX_REDO)));
+      return;
+    }
+    if (performance.now() - askedKeyAt < 700) return;
+    askedKeyAt = performance.now();
+    sendInput(ASK_KEY, 0);
   }
 
   // Mantiene la imagen pegada al directo: cambia un poco la velocidad para tener la reserva justa,
@@ -467,7 +493,7 @@ button.main:active { background: #b80022; }
     if (lags.length > 4) lags.shift();
     var most = Math.max.apply(null, lags);  // La reserva sube con cada fotograma y baja hasta el siguiente.
     if (video.currentTime < ranges.start(last) || lag > reserve + (settledAt ? 0.6 : 0.1)) {
-      jumpTo(Math.max(ranges.start(last), end - reserve));
+      catchUp(end, ranges.start(last));
     } else if (lags.length === 4) {
       settledAt = settledAt || performance.now();
       if (most > reserve + 0.02) rate = 1.1;
@@ -526,10 +552,25 @@ button.main:active { background: #b80022; }
     }
   }
 
+  // Le cuenta a la consola por qué se paró la imagen. Queda en su registro.
+  var pauseGap = 0, leftAt = 0, keyAt = 0, removedAt = 0, jumpedAt = 0;
+
+  function tellPause(at, ms) {
+    function since(then) { return then ? Math.max(0, Math.min(32767, Math.round(at - then))) : 32767; }
+    sendInput(PAUSE, since(removedAt) + since(jumpedAt) * 65536,
+      [Math.round(leftAt * 1000), Math.round(Math.max(pauseGap, at - arrivedAt)), since(keyAt)].map(function (n) {
+        return Math.max(0, Math.min(32767, n));
+      }).concat(0), Math.min(65535, Math.round(ms)));
+  }
+
   function trackDelay(now, frame) {
     var at = performance.now();
     if (shownAt) worstPause = Math.max(worstPause, at - shownAt);
+    if (shownAt && at - shownAt > 100 && at - firstFrameAt > 3000 && !document.hidden) tellPause(at, at - shownAt);
     shownAt = at;
+    pauseGap = 0;
+    var ranges = video.buffered;
+    leftAt = ranges.length ? ranges.end(ranges.length - 1) - video.currentTime : 0;
     presented = frame.presentedFrames;
     noteShown(frame.mediaTime);
     video.requestVideoFrameCallback(trackDelay);
@@ -596,6 +637,7 @@ button.main:active { background: #b80022; }
   // ---------- Conexión ----------
 
   var socket, retry, lastMessage = 0, connected = false, stopped = false;
+  var ASLEEP = 0xFFFFFFFF, asleepAt = 0;  // La consola lo repite cada segundo mientras duerme.
   var problem = 'Conectando…', frames = 0, bytes = 0, showStats = false;
 
   function connect() {
@@ -649,7 +691,10 @@ button.main:active { background: #b80022; }
     var stamp = (view.getUint32(12, true) * 4294967296 + view.getUint32(8, true)) / 1000;
     if (type === VIDEO || type === AUDIO) noteDelay(type, stamp);
     if (type === VIDEO) {
-      if (arrivedAt) worstGap = Math.max(worstGap, performance.now() - arrivedAt);
+      if (arrivedAt) {
+        worstGap = Math.max(worstGap, performance.now() - arrivedAt);
+        pauseGap = Math.max(pauseGap, performance.now() - arrivedAt);
+      }
       arrivedAt = performance.now();
       frames++;
       bytes += data.byteLength;
@@ -668,7 +713,13 @@ button.main:active { background: #b80022; }
     } else if (type === CONFIG) {
       onConfig(new Uint8Array(data, HEADER));
     } else if (type === ERROR) {
-      problem = 'Sin imagen. Abre un juego (0x' + view.getUint32(HEADER + 4, true).toString(16) + ')';
+      var code = view.getUint32(HEADER + 4, true);
+      problem = code === ASLEEP ? 'La consola está dormida.' : 'Sin imagen. Abre un juego (0x' + code.toString(16) + ')';
+      if (code === ASLEEP) {  // No es una parada ni culpa del wifi.
+        asleepAt = performance.now();
+        arrivedAt = shownAt = worstPause = worstGap = 0;
+        rough = [];
+      }
     } else if (type === FULL) {
       fatal('Demasiados dispositivos. Cierra uno y recarga.');
     } else if (type === PLAYER) {
@@ -678,7 +729,7 @@ button.main:active { background: #b80022; }
 
   // ---------- Jugar ----------
 
-  var JOIN = 1, STATE = 2, LEAVE = 3, MEDIA = 4, ASK_CLOCK = 5, REPORT = 6;
+  var JOIN = 1, STATE = 2, LEAVE = 3, MEDIA = 4, ASK_CLOCK = 5, REPORT = 6, ASK_KEY = 8, PAUSE = 9;
   var STARTING = 0, READY = 1, BAD_CODE = 2, TOO_MANY = 3, BUSY = 4, WAITING = 5;
   // Botones del mando en su orden habitual en los navegadores (por posición: el de abajo es B) y sus bits en la consola.
   var PAD_BITS = [1, 0, 3, 2, 6, 7, 8, 9, 11, 10, 4, 5, 13, 15, 12, 14];
@@ -951,17 +1002,23 @@ button.main:active { background: #b80022; }
     statusBox.hidden = !message || !home.hidden;
   }
 
-  // Avisa cuando es el wifi lo que para la imagen: dos silencios de un cuarto de segundo en los últimos quince.
+  // Avisa cuando es el wifi lo que para la imagen: dos veces en los últimos quince segundos. No es la velocidad de internet:
+  // son silencios entre la consola y este dispositivo. Si la reserva los cubre, no se nota y no se dice nada.
   var rough = [];
   function checkWifi() {
     var gap = arrivedAt ? Math.max(worstGap, performance.now() - arrivedAt) : 0;
-    rough.push(connected && !screenOn && !onlyPad && !document.hidden && gap > 250 ? 1 : 0);
+    var stopped = !shownAt || Math.max(worstPause, performance.now() - shownAt) > 100;
+    rough.push(connected && !screenOn && !onlyPad && !document.hidden && gap > 250 && stopped ? 1 : 0);
     if (rough.length > 15) rough.shift();
     $('wifi').hidden = rough.join('').replace(/0/g, '').length < 2;
   }
 
   function everySecond() {
     if (connected && Date.now() - lastMessage > 5000) reconnect('La consola no responde');
+    if (asleepAt && performance.now() - asleepAt > 2500) {
+      asleepAt = 0;
+      if (connected) problem = null;
+    }
     checkWifi();
     if (connected) {
       if (!video.requestVideoFrameCallback) noteShown(video.currentTime);

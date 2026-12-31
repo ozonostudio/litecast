@@ -17,7 +17,7 @@
 #include "screen_hw.h"
 #include "sound_hw.h"
 
-#define VERSION     "0.16"
+#define VERSION     "0.17"
 #define FOLDER      "sdmc:/config/litecast/prueba/"
 #define COUNT(list) (sizeof(list) / sizeof(*(list)))
 
@@ -87,6 +87,21 @@ static void test_system(void) {
     u32 version = hosversionGet();
     result("Firmware %u.%u.%u, modo %d", HOSVER_MAJOR(version), HOSVER_MINOR(version), HOSVER_MICRO(version),
            (int)appletGetAppletType());
+    // Lo que puede cambiar cómo se captura la pantalla.
+    u32 fps = 0, bits = 0;
+    u64 size = 0, pid = 0;
+    if (R_SUCCEEDED(setsysInitialize())) {
+        Result rc = setsysGetSettingsItemValue("am.debug", "continuous_recording_fps", &fps, sizeof(fps), &size);
+        setsysGetSettingsItemValue("am.debug", "continuous_recording_video_bit_rate", &bits, sizeof(bits), &size);
+        note("grabadora de la consola: %u fps, %u kbps (0x%x)", fps, bits / 1000, rc);
+        setsysExit();
+    }
+    {
+        Result rc = pmdmntGetProcessId(&pid, 0x420000000007E51Aull);
+        note("cargador de Ultrahand: %s (0x%x)", R_SUCCEEDED(rc) ? "encendido" : "apagado", rc);
+        rc = pmdmntGetApplicationProcessId(&pid);
+        note("juego en segundo plano: %s (0x%x)", R_SUCCEEDED(rc) ? "si" : "no", rc);
+    }
     static const char *const pools[] = { "juegos", "applets", "sistema", "video" };
     for (u32 i = 0; i < COUNT(pools); i++) {
         u64 total = 0, used = 0;
@@ -347,7 +362,7 @@ static void save_slots(const char *label) {
 #define CAPTURE_NS 100000000
 
 static Result capture(ViLayerStack stack) {
-    return hw_screen_capture(stack, CAPTURE_NS);
+    return hw_screen_capture(SCREEN_SLOT, stack, CAPTURE_NS);
 }
 
 // ¿Tiene ese sitio una imagen de prueba de hace menos de un segundo?
@@ -572,6 +587,48 @@ static bool open_screen(void) {
     return R_SUCCEEDED(rc);
 }
 
+// MARK: Captura atascada
+
+static bool try_way(const char *name, u32 stack, u64 wait_ns) {
+    const u64 start = armGetSystemTick();
+    const Result rc = hw_screen_capture(SCREEN_SLOT, (ViLayerStack)stack, wait_ns);
+    note("  %s: 0x%x en %u ms", name, rc, since_us(start) / 1000);
+    return R_SUCCEEDED(rc);
+}
+
+static Result send_number(u32 command, u64 number) {
+    return serviceDispatchIn(capsscGetServiceSession(), command, number);
+}
+
+// Si la consola no entrega la pantalla, prueba maneras de recuperarla sin reiniciar y anota cuál vale.
+static void test_stuck(void) {
+    if (R_FAILED(capsscInitialize()))
+        return;
+    note("captura de la pantalla");
+    bool works = try_way("normal", ViLayerStack_Default, CAPTURE_NS);
+    static const struct { u32 command; u64 number; } orders[] = { { 3, 2 }, { 3, 0 }, { 3, 2 }, { 3, 1 }, { 3, 2 }, { 3, 3 }, { 3, 2 } };
+    for (u32 i = 0; i < COUNT(orders) && !works; i++) {
+        char name[48];
+        capsscExit();
+        if (R_FAILED(capsscInitialize()))
+            return;
+        const Result rc = send_number(orders[i].command, orders[i].number);
+        snprintf(name, sizeof(name), "tras la orden %u con %lu (0x%x)", orders[i].command, orders[i].number, rc);
+        works = try_way(name, ViLayerStack_Default, CAPTURE_NS);
+    }
+    u8 *jpeg = works ? NULL : malloc(0x80000);
+    if (jpeg) {
+        u64 size = 0;
+        const u64 start = armGetSystemTick();
+        const Result rc = capsscCaptureJpegScreenShot(&size, jpeg, 0x80000, ViLayerStack_Default, 1000000000);
+        note("  foto: 0x%x en %u ms, %lu KB", rc, since_us(start) / 1000, size >> 10);
+        free(jpeg);
+        works = try_way("tras la foto", ViLayerStack_Default, CAPTURE_NS);
+    }
+    result("Captura: %s", works ? "funciona" : "sigue atascada");
+    capsscExit();
+}
+
 static void test_capture(void) {
     Result rc = open_chip();
     if (R_FAILED(rc)) {
@@ -772,8 +829,10 @@ static void run(LinkEvent what) {
         test_delay();
     } else {
         test_sound();
-        if (what != LINK_RUN_SOUND)
+        if (what != LINK_RUN_SOUND) {
+            test_stuck();
             test_capture();
+        }
     }
     note("terminado");
     link_folder(FOLDER);

@@ -37,10 +37,10 @@ void hw_screen_close(HwScreen *screen, HwEngine *vic) {
     screen->caps = false;
 }
 
-Result hw_screen_capture(ViLayerStack stack, u64 timeout_ns) {
+Result hw_screen_capture(u32 slot, ViLayerStack stack, u64 timeout_ns) {
     // caps:sc 5, CaptureRawImageToAttachedSharedBuffer. La documentación solo dice que recibe 16 bytes; el orden de los
     // dos primeros datos se averiguó probando.
-    const struct { u32 slot, stack; u64 timeout; } in = { SCREEN_SLOT, stack, timeout_ns };
+    const struct { u32 slot, stack; u64 timeout; } in = { slot, stack, timeout_ns };
     return serviceDispatchIn(capsscGetServiceSession(), 5, in);
 }
 

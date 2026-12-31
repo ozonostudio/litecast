@@ -65,3 +65,11 @@ stuck.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
 stuck.connect(("127.0.0.1", PORT))
 stuck.sendall(f"GET /ws HTTP/1.1\r\nHost: {HOST}\r\n{WS}\r\n".encode())
 time.sleep(4)  # Se conecta y no lee nunca.
+
+# El envío de las imágenes: repartido siempre, salvo un momento cuando se pide para comparar.
+def sending(path):
+    return read_all(request(path)).decode(errors="replace")
+check("las imágenes se envían repartidas", "envio repartido" in sending("/estado"))
+check("se puede enviar de golpe para comparar", "envio seguido" in sending("/estado?seguido"))
+time.sleep(3.3)
+check("y vuelve solo a repartir", "envio repartido" in sending("/estado"))

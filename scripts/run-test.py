@@ -17,10 +17,10 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 NRO = ROOT / "dist/prueba/switch/LiteCast-Prueba.nro"
 SD = ROOT / "dist/sd"
-PARTS = {  # El módulo, el último: al cambiarlo se reinicia.
+PARTS = {  # El módulo, el primero: es lo que transmite, y si algo se corta después ya está puesto.
+    "modulo": "atmosphere/contents/00FF00004C434153/exefs.nsp",
     "app": "switch/LiteCast.nro",
     "ultrahand": "switch/.packages/LiteCast/package.ini",
-    "modulo": "atmosphere/contents/00FF00004C434153/exefs.nsp",
 }
 PORT = 28772
 
@@ -95,12 +95,26 @@ def main():
         sys.exit(__doc__)
     complete = False
     try:
-        connection, stream = connect(*args, 10)
         if "--instalar" in options:
-            for name, path in PARTS.items():
-                send_file(connection, stream, SD / path, name)
+            # La app de la tarjeta puede ser antigua y no saber instalar: abriría el archivo como si fuera ella misma.
+            connection, stream = connect(*args, 15)
+            send_file(connection, stream, NRO, "prueba")
+            connection.close()
+            time.sleep(3)
+            for name, path in PARTS.items():  # Cada uno por su lado: si se corta, solo se repite ese.
+                for left in (2, 1, 0):
+                    try:
+                        connection, stream = connect(*args, 15)
+                        send_file(connection, stream, SD / path, name)
+                        connection.close()
+                        break
+                    except (Refused, OSError) as error:
+                        print(f"{path}: {error}", flush=True)
+                        if not left:
+                            raise
                 print(f"Instalado: {path}", flush=True)
             return
+        connection, stream = connect(*args, 10)
         if not options - {"--sonido", "--retraso"}:
             send_file(connection, stream, NRO, "prueba")
             connection.close()

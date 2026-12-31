@@ -50,7 +50,13 @@ enum {
                           // En pad.ry, la mayor pausa entre dos imágenes del último segundo, y en pad.buttons la mayor
                           // pausa sin que llegara nada (16 bits bajos) y lo que tarda una pregunta en ir y volver.
     LC_INPUT_QUALITY = 7, // Con el código (lc_input_code): tope de calidad en kbps (pad.buttons), 0 para el normal.
+    LC_INPUT_PAUSE = 9,   // La imagen se ha parado: en `code` cuántos ms, y para saber por qué, en pad.lx los ms que le
+                          // quedaban guardados, en pad.ly los que pasó sin recibir imagen, en pad.rx los que hace de la
+                          // última completa, y en pad.buttons los que hace que borró lo ya visto (16 bits bajos) y que saltó.
+    LC_INPUT_KEY = 8,     // Se ha quedado atrás y necesita una imagen completa para ponerse al día. No necesita código.
 };
+
+#define LC_ASLEEP 0xFFFFFFFFu     // En LcError.code: la consola duerme y no hay imagen hasta que despierte. Uno por segundo.
 
 #define LC_INPUT_TIMEOUT_MS 1000    // Sin noticias del jugador se sueltan todos sus botones.
 #define LC_BUTTONS_MASK     0xFFFFu // A B X Y, sticks, L R ZL ZR, + -, cruceta. HOME y captura quedan fuera.

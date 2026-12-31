@@ -34,6 +34,8 @@ void __libnx_initheap(void) {
     fake_heap_end = heap + sizeof(heap);
 }
 
+static u32 g_screen_fps;
+
 void __appInit(void) {
     if (R_FAILED(smInitialize()))
         svcExitProcess();
@@ -41,6 +43,8 @@ void __appInit(void) {
         SetSysFirmwareVersion fw;
         if (R_SUCCEEDED(setsysGetFirmwareVersion(&fw)))
             hosversionSet(MAKEHOSVERSION(fw.major, fw.minor, fw.micro));
+        u64 size;  // Marca a qué ritmo deja la consola leer la pantalla: con 60 puesto, a 60; sin poner, a 30.
+        setsysGetSettingsItemValue("am.debug", "continuous_recording_fps", &g_screen_fps, sizeof(g_screen_fps), &size);
         setsysExit();
     }
     if (R_SUCCEEDED(fsInitialize()))
@@ -78,6 +82,12 @@ int main(int argc, char *argv[]) {
     }
     if (R_FAILED(rc = nifmInitialize(NifmServiceType_User)))
         plat_log("sin codigo de conexion: 0x%x", rc);  // Se puede seguir entrando con la dirección
+    plat_log("pantalla a 60 fps: %s", g_screen_fps == 60 ? "puesto" : "sin poner");
+    u64 total = 0, used = 0;  // De la memoria que comparten todos los módulos
+    if (R_SUCCEEDED(svcGetSystemInfo(&total, SystemInfoType_TotalPhysicalMemorySize, INVALID_HANDLE, PhysicalMemorySystemInfo_System)) &&
+        R_SUCCEEDED(svcGetSystemInfo(&used, SystemInfoType_UsedPhysicalMemorySize, INVALID_HANDLE, PhysicalMemorySystemInfo_System)))
+        plat_log("memoria libre del sistema: %u KB", (unsigned)((total - used) / 1024));
+    platform_watch_sleep();
     server_run(LC_PORT, LC_WEB_PORT);
     return 0;
 }

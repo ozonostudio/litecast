@@ -1,5 +1,6 @@
 """Un receptor lento no debe frenar a los demás, y se pone al día saltando a un fotograma clave.
-Uso: test-slow.py PUERTO FPS   (tarda unos 12 s; con FPS 0, la consola está en HOME y manda capturas de pantalla)"""
+Uso: test-slow.py PUERTO FPS [CODIGO]   (tarda unos 15 s; con FPS 0, la consola está en HOME y manda capturas de pantalla)"""
+import os
 import socket
 import struct
 import sys
@@ -7,6 +8,7 @@ import threading
 import time
 
 PORT, FPS = int(sys.argv[1]), int(sys.argv[2])
+CODE = int(sys.argv[3]) if len(sys.argv) > 3 else 0
 VIDEO, AUDIO, CONFIG, PING, SCREEN = 1, 2, 3, 4, 8
 
 
@@ -92,7 +94,7 @@ def home():
         return [p for p in list(viewer.packets) if p[1] == SCREEN and start <= p[0] < end]
 
     good = Viewer()
-    time.sleep(3)
+    time.sleep(5.5)  # Tras las primeras 40 van más despacio, para no frenar el juego.
     alone = len(screens(good, time.monotonic() - 2, 1e18)) / 2
     slow, gone = Viewer(65536, 700_000), Viewer(4096)
     start = time.monotonic()
@@ -143,3 +145,21 @@ check("un corte breve no lo desconecta", not brief.closed and brief.video(resume
 gone.paused = False
 time.sleep(1.5)
 check("al que no lee se le desconecta", gone.closed)
+
+# El wifi de la consola calla 0,9 s (la red guarda una parte): a quien solo mira se le guarda todo; quien juega salta para no acumular retraso.
+for viewer in slow, brief:
+    viewer.s.shutdown(socket.SHUT_RDWR)
+time.sleep(0.5)
+watcher, player = Viewer(16384), Viewer(16384)
+join = struct.pack("<HHIH3h", 1, CODE & 0xFFFF, int.from_bytes(os.urandom(3), "big") | 1, CODE >> 16, 0, 0, 0)
+player.s.sendall(bytes([0x82, 0x80 | len(join), 0, 0, 0, 0]) + join)
+time.sleep(1.5)
+start = time.monotonic()
+watcher.paused = player.paused = True
+time.sleep(0.9)
+watcher.paused = player.paused = False
+time.sleep(1.5)
+sent = {p[2] for p in good.video(start, start + 1.8)}
+lost = [len(sent - {p[2] for p in v.video()}) for v in (watcher, player)]
+check(f"tras un corte de 0,9 s, a quien solo mira no le falta ninguna imagen ({lost[0]} de {len(sent)})", sent and lost[0] == 0)
+check(f"y quien juega salta al directo, sin las viejas ({lost[1]})", lost[1] > 0 and starts_clean(player) and delay(player) < 0.2)

@@ -22,18 +22,31 @@
 #define MAX_CONNS          (LC_MAX_VIEWERS + 4)
 #define STALL_MS           3000   // Un receptor que no termina ni un paquete en este tiempo ya no está.
 #define SLOW_MS            80     // Con este atraso el wifi empieza a atascarse: se baja la calidad antes de que se pare la imagen.
-#define LATE_MS            400    // Con más retraso que esto, salta al último fotograma clave si ya lo hay.
+#define LATE_MS            400    // Con más retraso que esto, quien juega salta al último fotograma clave si ya lo hay.
+#define LATE_WATCHING_MS   800    // Quien solo mira guarda más reserva (player.html): tirarle antes lo que falta se la vacía.
 #define BURST_MS           20     // Una ráfaga acaba cuando pasa esto sin llegar otro fotograma.
-#define QUEUE_BYTES        0xC0000u  // Cerca de un segundo de vídeo y sonido
+#define QUEUE_BYTES        0x120000u // Lo de LATE_WATCHING_MS a 8 Mbps, y el margen
+#define QUEUE_MARGIN       0x60000u  // Para que un paquete a medio enviar no se borre antes de terminar
+#define QUEUE_PLAYING      0x60000u  // Lo que se le puede acumular a quien juega
 #define QUEUE_PACKETS      256u      // Potencia de dos: los números de paquete dan la vuelta.
 #define REQUEST_TIMEOUT_MS 10000  // Los navegadores abren conexiones de reserva y tardan en usarlas.
 #define PING_INTERVAL_MS   1000
+// Una imagen no se suelta de golpe: llenaría la cola del wifi, y ahí se retrasan también los botones y el sonido.
+#define PACE_BYTES_MS      4000   // Entre todos los receptores: unos 32 Mbps, más del doble de la calidad máxima
+#define PACE_MIN_BYTES_MS  2000   // Cada uno, como poco: por debajo de la calidad máxima se atrasaría él solo
+#define PACE_BURST         12000  // Lo que puede salir seguido
+#define PACE_CHUNK         4000   // Con menos permiso que esto se espera: cada envío le cuesta tiempo a la consola
+#define PACE_STEP_MS       2
+#define AT_ONCE_MS         3000   // Lo que dura /estado?seguido, que solo sirve para comparar
 #define PAUSE_MS           70     // Una imagen quieta más tiempo que esto ya se nota
 #define SUSPEND_GAP_MS     10000
 #define MAX_LISTENERS      2
 #define PLAYER_GRACE_MS    60000  // Si el jugador se desconecta, su mando espera este tiempo antes de quitarse.
+#define FRESH_KEY_MS       500
 #define SCREEN_AFTER_MS    700    // Sin vídeo durante este tiempo, se captura la pantalla directamente.
 #define SCREEN_PERIOD_MS   45
+#define SCREEN_SLOW_AFTER  40     // Capturas seguidas. Cada una frena un poco el juego: si va para largo, cuatro por segundo.
+#define SCREEN_SLOW_MS     250
 #define MAX_BAD_CODES      5
 #define BAD_CODES_WAIT_MS  60000  // Y el doble cada vez que se repite, hasta una hora larga
 
@@ -59,6 +72,7 @@ typedef struct {
     int fd;
     bool viewer;  // Cuenta en g_viewers
     bool no_media;  // Solo hace de mando
+    atomic_bool playing;  // Le importa más el retraso que perder imágenes
     uint32_t since_ms;
     size_t len;
     char request[2048];
@@ -73,6 +87,9 @@ typedef struct {
     Packet current;    // Ese paquete, si está a medias: puede haber salido ya de la lista
     bool synced;       // Ya recibió un fotograma clave
     bool blocked;      // No admite más por ahora: lo sigue el hilo de envío
+    bool paced;        // Espera su turno para seguir con una imagen: también lo sigue el hilo de envío
+    uint32_t allowed;  // Bytes que puede enviar ya
+    uint64_t allowed_us;
     bool stalled;      // No termina de recibir ningún paquete desde `stalled_ms`
     uint32_t stalled_ms;
     uint32_t refused_ms;    // Última vez que no admitió más
@@ -136,8 +153,18 @@ static Packet *packet(uint32_t number) {
     return &g_queue.packets[number % QUEUE_PACKETS];
 }
 
+static uint64_t g_sent_bytes;     // Imagen y sonido enviados desde el principio, entre todos los receptores
+static uint32_t g_at_once_ms;     // Hasta cuándo se envía de golpe, para comparar. 0: nunca
+static uint32_t g_worst_wait_ms;  // Lo que más ha esperado una imagen a que el wifi la aceptara, desde el último /estado
+
 static bool key_available(void) {
     return g_queue.has_key && !before(g_queue.key, g_queue.first);
+}
+
+// Un fotograma clave de hace poco. Con uno viejo, quien entra recibiría de golpe todo lo que hay detrás y tendría que
+// descodificarlo entero antes de ver algo: un móvil no llega. Mejor pedir otro.
+static bool fresh_key(void) {
+    return key_available() && (g_queue.screen || plat_now_ms() - packet(g_queue.key)->at_ms < FRESH_KEY_MS);
 }
 
 // Lo que ocupa en la cola lo que aún no ha recibido.
@@ -168,7 +195,8 @@ static bool find_packet(Conn *c) {
             plat_video_request_key();
         return false;
     }
-    bool late = plat_now_ms() - packet(c->next)->at_ms > LATE_MS;
+    const bool playing = atomic_load(&c->playing);
+    bool late = plat_now_ms() - packet(c->next)->at_ms > (playing ? LATE_MS : LATE_WATCHING_MS);
     const bool newer_key = key_available() && before(c->next, g_queue.key);
     if (late && c->synced && !g_queue.screen && !newer_key) {
         plat_video_congested();
@@ -182,9 +210,8 @@ static bool find_packet(Conn *c) {
         }
         c->next = g_queue.key;
     }
-    if (backlog(c) > QUEUE_BYTES / 2 && !g_queue.screen) {
-        // Se suelta el atraso y espera al próximo fotograma clave. La otra mitad de la cola es el margen
-        // para que un paquete a medio enviar no se borre antes de terminar.
+    if (backlog(c) > (playing ? QUEUE_PLAYING : QUEUE_BYTES - QUEUE_MARGIN) && !g_queue.screen) {
+        // Se suelta el atraso y espera al próximo fotograma clave.
         c->skips += c->synced;
         c->next = g_queue.end;
         c->synced = false;
@@ -194,6 +221,8 @@ static bool find_packet(Conn *c) {
     for (; c->next != g_queue.end; c->next++) {
         const Packet *p = packet(c->next);
         c->synced |= p->key;
+        if (p->video && c->synced && plat_now_ms() - p->at_ms > g_worst_wait_ms)
+            g_worst_wait_ms = plat_now_ms() - p->at_ms;
         if (!p->video || c->synced)
             return true;
     }
@@ -209,9 +238,31 @@ static void progress(Conn *c, bool video) {
     c->stalled = c->video_refused = false;
 }
 
-// Envía todo lo que el receptor admita sin esperar. Con g_lock tomado.
+static bool sends_at_once(void) {
+    if (g_at_once_ms && !before(plat_now_ms(), g_at_once_ms))
+        g_at_once_ms = 0;
+    return g_at_once_ms != 0;
+}
+
+// Cuánto de lo que falta por enviar puede salir ya. 0: aún nada.
+static size_t allowance(Conn *c, size_t left) {
+    if (sends_at_once())
+        return left;
+    const int watching = atomic_load(&g_watching);
+    uint32_t rate = PACE_BYTES_MS / (watching > 0 ? watching : 1);
+    if (rate < PACE_MIN_BYTES_MS)
+        rate = PACE_MIN_BYTES_MS;
+    const uint64_t now = plat_now_us(), gained = (now - c->allowed_us) * rate / 1000;
+    c->allowed = !c->allowed_us || gained > PACE_BURST - c->allowed ? PACE_BURST : c->allowed + (uint32_t)gained;
+    c->allowed_us = now;
+    if (c->allowed >= left)
+        return left;
+    return c->allowed >= PACE_CHUNK ? c->allowed : 0;
+}
+
+// Envía lo que el receptor admita sin esperar; las imágenes, repartidas. Con g_lock tomado.
 static void push(Conn *c) {
-    c->blocked = false;
+    c->blocked = c->paced = false;
     while (c->state == CONN_VIEWER || c->state == CONN_CLOSING) {
         const uint8_t *data;
         size_t left;
@@ -232,6 +283,12 @@ static void push(Conn *c) {
             data = g_queue.data + c->current.offset + c->sent;
             left = c->current.size - c->sent;
             media = true;
+            left = allowance(c, left);
+            if (!left) {
+                c->paced = true;
+                pthread_cond_signal(&g_blocked);
+                return;
+            }
         } else {
             return;
         }
@@ -257,6 +314,10 @@ static void push(Conn *c) {
             c->state = CONN_DEAD;
             return;
         }
+        if (media) {
+            c->allowed -= (size_t)n < c->allowed ? (uint32_t)n : c->allowed;
+            g_sent_bytes += (uint64_t)n;
+        }
         if (!c->sent && c->own_len) {
             c->own_sent += (size_t)n;
             if (c->own_sent < c->own_len)
@@ -275,28 +336,33 @@ static void push(Conn *c) {
     }
 }
 
-// Sigue a los receptores que no admitían más, para que los hilos de captura no los esperen.
+// Sigue a los receptores que no admitían más o que esperan su turno, para que los hilos de captura no los esperen.
 static void sender_thread(void *arg) {
     (void)arg;
     pthread_mutex_lock(&g_lock);
     for (;;) {
         struct pollfd fds[MAX_CONNS];
         int count = 0;
+        bool paced = false;
         for (int i = 0; i < MAX_CONNS; i++) {
             const Conn *c = &g_conns[i];
+            paced |= c->paced && c->state == CONN_VIEWER;
             if (c->blocked && (c->state == CONN_VIEWER || c->state == CONN_CLOSING))
                 fds[count++] = (struct pollfd){ .fd = c->fd, .events = POLLOUT };
         }
-        if (!count) {
+        if (!count && !paced) {
             pthread_cond_wait(&g_blocked, &g_lock);
             continue;
         }
         pthread_mutex_unlock(&g_lock);
-        if (poll(fds, count, 20) < 0)
+        // Uno que no admite más no puede retrasar a los que solo esperan su turno.
+        if (!count)
+            plat_sleep_ms(PACE_STEP_MS);
+        else if (poll(fds, count, 4) < 0)
             plat_sleep_ms(5);
         pthread_mutex_lock(&g_lock);
         for (int i = 0; i < MAX_CONNS; i++)
-            if (g_conns[i].blocked)
+            if (g_conns[i].blocked || g_conns[i].paced)
                 push(&g_conns[i]);
     }
 }
@@ -539,7 +605,7 @@ static void capture_loop(LcStream stream, uint8_t *buf, size_t max, void (*deliv
             }
         }
         failing = rc;
-        if (now - reported_ms >= 1000 && !g_queue.screen) {
+        if (now - reported_ms >= 1000 && (rc == LC_ASLEEP || !g_queue.screen)) {
             reported_ms = now;
             broadcast_error(kind, rc);
         }
@@ -589,7 +655,11 @@ static void screen_thread(void *arg) {
         }
         size_t size = 0;
         uint32_t rc = plat_screen_read(g_screen + PREFIX, LC_SCREEN_MAX, &size);
-        if (rc || !size) {
+        if (!rc && !size) {
+            plat_sleep_ms(50);
+            continue;
+        }
+        if (rc) {
             // Al abrir un juego falla alguna suelta: solo se avisa si no se recupera enseguida.
             if (rc != logged)
                 plat_log("captura de pantalla: error 0x%x", (unsigned)rc);
@@ -621,7 +691,7 @@ static void screen_thread(void *arg) {
         }
         do
             plat_sleep_ms(5);
-        while (plat_now_ms() - now < SCREEN_PERIOD_MS);
+        while (plat_now_ms() - now < (shown > SCREEN_SLOW_AFTER ? SCREEN_SLOW_MS : SCREEN_PERIOD_MS) && !video_back());
     }
 }
 
@@ -674,8 +744,11 @@ static void reply(Conn *c, const char *status, const char *type, const uint8_t *
 static void reply_status(Conn *c) {
     char body[720], head[200];
     const uint32_t now = plat_now_ms();
-    int len = snprintf(body, sizeof(body), "receptores: %d, calidad %u kbps, wifi %d\n", atomic_load(&g_viewers),
-                       (unsigned)plat_video_kbps(), plat_wifi_bars());
+    int len = snprintf(body, sizeof(body), "receptores: %d, calidad %u kbps, wifi %d, sin imagen nueva %u ms, en cola %u ms, "
+                       "enviado %u KB, envio %s\n",
+                       atomic_load(&g_viewers), (unsigned)plat_video_kbps(), plat_wifi_bars(), (unsigned)plat_video_gap_ms(),
+                       (unsigned)g_worst_wait_ms, (unsigned)(g_sent_bytes / 1000), sends_at_once() ? "seguido" : "repartido");
+    g_worst_wait_ms = 0;
     for (int i = 0; i < MAX_CONNS; i++) {
         const Conn *v = &g_conns[i];
         if (v->state != CONN_VIEWER || !v->report_ms || now - v->report_ms > 5000)
@@ -718,8 +791,8 @@ static void upgrade(Conn *c, const char *key) {
     c->len = 0;
     c->synced = false;
     c->report_ms = c->pauses = c->longest = c->input_ms = c->input_gap = c->input_longest = 0;
-    // Si ya hay alguien mirando, empieza por el último fotograma clave en vez de esperar al siguiente.
-    c->next = atomic_load(&g_watching) && key_available() ? g_queue.key : g_queue.end;
+    // Si ya hay alguien mirando, empieza por el último fotograma clave si es reciente; si no, se pide otro.
+    c->next = atomic_load(&g_watching) && fresh_key() ? g_queue.key : g_queue.end;
     c->viewer = true;
     atomic_fetch_add(&g_viewers, 1);
     atomic_fetch_add(&g_watching, 1);
@@ -734,7 +807,10 @@ static void handle_request(Conn *c) {
         reply(c, "403 Forbidden", "text/plain", none, 0);
     else if (!strncmp(c->request, "GET / ", 6) || !strncmp(c->request, "GET /?", 6))
         reply(c, "200 OK", "text/html; charset=utf-8", g_page, sizeof(g_page));
-    else if (!strncmp(c->request, "GET /estado ", 12))
+    else if (!strncmp(c->request, "GET /estado?seguido ", 20)) {
+        g_at_once_ms = (plat_now_ms() + AT_ONCE_MS) | 1;  // El 0 significa nunca
+        reply_status(c);
+    } else if (!strncmp(c->request, "GET /estado ", 12))
         reply_status(c);
     else if (!strncmp(c->request, "GET /registro ", 14))
         reply_log(c);
@@ -818,8 +894,11 @@ static void player_join(Conn *c, uint32_t code, uint32_t device) {
         return;
     }
     Player *p = &g_players[place];
-    if (p->conn && p->conn != c)
+    if (p->conn && p->conn != c) {
         tell_player(p->conn, LC_PLAYER_BUSY, 0, 0);
+        atomic_store(&p->conn->playing, false);
+    }
+    atomic_store(&c->playing, true);
     plat_log("jugador %d conectado", number_of(place));
     // told_phase en LcPadOff obliga a contarle cómo está el mando.
     *p = (Player){ .conn = c, .device = device, .pad_open = true, .told_phase = LcPadOff, .last_input_ms = now };
@@ -829,8 +908,10 @@ static void player_join(Conn *c, uint32_t code, uint32_t device) {
 
 static void player_leave(int player, bool close_pad) {
     Player *p = &g_players[player];
-    if (p->conn)
+    if (p->conn) {
         plat_log("jugador %d desconectado", number_of(player));
+        atomic_store(&p->conn->playing, false);
+    }
     p->conn = NULL;
     p->left_ms = plat_now_ms();
     release_buttons(player);
@@ -846,7 +927,7 @@ static void set_media(Conn *c, bool wanted) {
         c->no_media = !wanted;
         atomic_fetch_add(&g_watching, wanted ? 1 : -1);
         c->synced = false;
-        if (wanted && !c->sent && atomic_load(&g_watching) > 1 && key_available())
+        if (wanted && !c->sent && atomic_load(&g_watching) > 1 && fresh_key())
             c->next = g_queue.key;
     }
     pthread_mutex_unlock(&g_lock);
@@ -871,6 +952,17 @@ static void note_report(Conn *c, const LcInput *input) {
     c->input_gap = c->input_gap / 2;  // Se va olvidando, para que /estado enseñe lo de los últimos segundos
 }
 
+// Lo que cuenta el propio móvil de cada parada: es la única manera de saber si fue el wifi, la consola o él.
+static void log_pause(const Conn *c, const LcInput *input) {
+    static uint32_t last_ms;
+    if (plat_now_ms() - last_ms < 500)
+        return;
+    last_ms = plat_now_ms();
+    plat_log("receptor %d parado %u ms: guardados %d ms, %d sin recibir; completa hace %d, borrado hace %u, salto hace %u",
+             (int)(c - g_conns), (unsigned)input->code, input->pad.lx, input->pad.ly, input->pad.rx,
+             (unsigned)(input->pad.buttons & 0xFFFF), (unsigned)(input->pad.buttons >> 16));
+}
+
 static void note_buttons(Conn *c, uint32_t now) {
     const uint32_t gap = c->input_ms ? now - c->input_ms : 0;
     c->input_ms = now | 1;
@@ -885,6 +977,14 @@ static void handle_input(Conn *c, const LcInput *input) {
     }
     if (input->type == LC_INPUT_REPORT) {
         note_report(c, input);
+        return;
+    }
+    if (input->type == LC_INPUT_PAUSE) {
+        log_pause(c, input);
+        return;
+    }
+    if (input->type == LC_INPUT_KEY) {
+        plat_video_request_key();
         return;
     }
     if (input->type == LC_INPUT_QUALITY) {

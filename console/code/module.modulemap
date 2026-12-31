@@ -1,4 +1,5 @@
 module CCode {
     header "connect_code.h"
+    header "sleep_watch.h"
     export *
 }
