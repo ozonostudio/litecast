@@ -4,54 +4,184 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Escribe el código de tu consola y mírala en esta pantalla.">
-<meta name="theme-color" content="#0d0d12">
+<meta name="theme-color" content="#211e55">
 <link rel="icon" href="data:,">
 <title>LiteCast</title>
 <style>
-html, body { margin: 0; min-height: 100%; background: #0d0d12; color: #fff;
-  font: 18px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
-main { box-sizing: border-box; width: 100%; max-width: 23em; margin: 0 auto; padding: 8vh 16px 16px; text-align: center; }
-svg { display: block; width: 60px; height: 60px; margin: 0 auto 6px; fill: none; stroke: currentColor; stroke-width: 1.6;
-  stroke-linecap: round; stroke-linejoin: round; }
-svg .wave { stroke: #ff4d63; }
-h1 { margin: 0; font-size: 1.9em; line-height: 1.1; letter-spacing: -.02em; }
-#message { margin: 6px 0 16px; min-height: 1.35em; color: #c3c3cf; }
-#message.error { color: #ff8f9c; }
-#digits { margin-bottom: 14px; white-space: nowrap; font-size: 0; }
-#digits b { display: inline-block; box-sizing: border-box; width: 10.6%; height: 54px; margin: 0 .7%; border-radius: 10px;
-  background: #1f1f29; border: 2px solid #4a4a5a; font-size: 28px; line-height: 50px; vertical-align: top;
-  font-variant-numeric: tabular-nums; }
-#digits b.now { border-color: #fff; }
-#digits b.half { margin-right: 4%; }
-button { box-sizing: border-box; font: inherit; font-weight: 600; color: #fff; background: #2b2b36; border: 0; border-radius: 14px;
-  cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
-button:active { background: #454553; }
-button:focus { outline: 3px solid #fff; outline-offset: 2px; }
-#keys { font-size: 0; }
-#keys button { width: 31.33%; margin: 1%; min-height: 60px; padding: 0; font-size: 25px; }
-#keys button.word { font-size: 17px; background: transparent; }
-#keys button#go { background: #e4002b; }
-#keys button#go[disabled] { background: transparent; color: #77778a; cursor: default; }
-/* TV y móvil en horizontal: el código a la izquierda y el teclado a la derecha */
-@media (orientation: landscape) and (min-width: 640px) {
-  main { max-width: 56em; padding: 13vh 4% 0; }
-  #ask { float: left; box-sizing: border-box; width: 48%; padding-top: 6vh; }
-  #keys { margin-left: 53%; }
-  #keys button { min-height: 0; height: 17vh; max-height: 110px; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; background: #14132e; color: #fffcff;
+  font: 16px/1.36 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { position: relative; min-height: 520px; height: 100vh; height: 100dvh; isolation: isolate;
+  font-size: clamp(15px, min(2.76vh, 3.1vw), 32px); letter-spacing: -.012em;
+  background: linear-gradient(#211e55, #51438f 33%, #e583a3 57%, #ffbd86 68%, #483873 84%, #12132c 92%); }
+canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; image-rendering: pixelated; pointer-events: none; }
+@media (min-width: 1200px) and (min-height: 600px) {
+  /* Los navegadores antiguos de TV no entienden clamp(). */
+  main { font-size: 20px; font-size: clamp(18px, 2.76vh, 32px); }
 }
-@media (min-width: 1200px) { html, body { font-size: 24px; } svg { width: 96px; height: 96px; }
-  #digits b { height: 74px; font-size: 40px; line-height: 70px; } #keys button { font-size: 34px; } #keys button.word { font-size: 24px; } }
+button { font: inherit; font-weight: 600; letter-spacing: inherit; display: inline-flex; align-items: center;
+  justify-content: center; border: none; background: transparent; color: inherit; padding: 0; cursor: pointer;
+  min-height: 44px; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+button:focus { outline: 3px solid #ffebae; outline-offset: 3px; }
+button:focus:not(:focus-visible) { outline: none; }
+button:active { transform: scale(.97); }
+svg { width: 1.32em; height: 1.32em; fill: none; stroke: currentColor; stroke-width: 1.9;
+  stroke-linejoin: round; stroke-linecap: round; flex: none; margin-right: .5em; }
+h1, h2, p { margin: 0; }
+header, footer, .logo { display: flex; align-items: center; }
+header { position: absolute; top: 3.8%; left: 4.6%; right: 4.6%; justify-content: space-between;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.logo { font-size: 1.57em; letter-spacing: -.057em; font-weight: 760; }
+.logo svg { width: 1.24em; height: 1.17em; stroke-width: 3.2; margin-right: .32em; }
+#help { font-size: .94em; padding: .55em .8em; border-radius: 3em; margin-right: -.6em; }
+#help:hover, .actions button:hover { background: rgba(255,255,255,.12); }
+footer { position: absolute; bottom: 4.4%; left: 3%; right: 3%; font-size: .91em; text-align: center;
+  justify-content: center; color: #f0ecff; line-height: 1.25; text-shadow: 0 1px 3px #121332; }
+footer svg { color: #e5dcff; margin-right: .65em; }
+
+#entry { position: absolute; top: 19.7%; width: 100%; text-align: center; }
+h1 { font-size: 2.65em; font-weight: 730; letter-spacing: -.055em; line-height: 1.1; }
+#hint { font-size: 1.06em; font-weight: 480; margin: .58em auto 0; color: #faf5ff; text-shadow: 0 1px 6px #170f47; }
+.join { width: 28em; max-width: 88%; margin: 1.65em auto 0; }
+#digits { display: flex; width: 100%; align-items: center; justify-content: space-between; font-variant-numeric: tabular-nums; }
+#digits b { display: flex; align-items: center; justify-content: center; width: 10.55%; height: 1.91em;
+  background: rgba(255,252,254,.96); color: #232040; border-radius: .36em; font-size: 2.15em; font-weight: 650;
+  box-shadow: inset 0 1px white, 0 3px 0 rgba(185,184,220,.76), 0 6px 12px rgba(33,20,78,.2); line-height: 1; }
+#digits b:empty:after { content: ""; height: .095em; width: .34em; background: #aaa5bf; border-radius: 1em; }
+#digits i { width: 3%; height: .19em; background: #fff; border-radius: 1em; }
+#digits b.now { background: #fff; box-shadow: 0 0 0 2px #e61948, 0 0 0 3px #fff, 0 6px 12px rgba(34,19,78,.22); }
+#digits b.now:after { height: .77em; width: 2px; background: #e61948; }
+.pill { background: rgba(26,24,60,.9); color: white; border: 1px solid rgba(255,255,255,.25);
+  box-shadow: 0 5px 12px rgba(19,9,53,.16); border-radius: 3em; padding: .72em 1.27em;
+  font-size: .94em; margin-top: 1.5em; }
+.pill:hover { background: #322952; }
+#go { background: #d91140; margin-right: .4em; }
+#go:hover { background: #be0d36; }
+#message { display: inline-block; font-size: .94em; padding: .47em 1em; color: white; background: #312650;
+  border-radius: 1em; margin-top: 1.05em; font-weight: 560; }
+#message.error { background: #841637; }
+#message:empty { display: none; }
+
+/* Dos filas de cinco teclas. La TV puede recorrerlas sin abrir su teclado del sistema. */
+#entry.open { top: 16.6%; }
+.open .intro, .open #choices { display: none; }
+.open .join { margin-top: 0; }
+#pad { background: rgba(24,22,55,.93); border-radius: 1.58em; border: 1px solid rgba(255,255,255,.25);
+  box-shadow: 0 15px 36px -8px rgba(19,15,56,.33); padding: .71em; margin-top: 1.3em; }
+#keys, .actions { display: flex; flex-wrap: wrap; justify-content: space-between; }
+#keys button { font-size: 1.35em; width: 18.6%; height: 2.35em; margin-bottom: .32em;
+  background: rgba(255,255,255,.14); border-radius: .62em; box-shadow: inset 0 1px rgba(255,255,255,.08); }
+#keys button:hover, #keys button:focus { background: #fffcff; color: #232040; }
+.actions button { width: 49%; font-size: .94em; border-radius: .87em; height: 3em; }
+
+#guide { position: absolute; z-index: 1; top: 0; left: 0; right: 0; bottom: 0; background: rgba(17,18,51,.65);
+  display: flex; padding: 1em; overflow: auto; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.panel { margin: auto; position: relative; width: 27em; max-width: 100%; padding: 1.7em; background: #fffaff;
+  color: #252039; box-shadow: 0 16px 55px rgba(16,12,54,.25); border-radius: 1.9em; }
+.panel h2 { font-size: 1.44em; font-weight: 690; letter-spacing: -.048em; margin-right: 1.5em; line-height: 1.15; }
+.panel p { margin: .95em 0 1.2em; line-height: 1.5; }
+#close { position: absolute; top: .65em; right: .65em; width: 44px; height: 44px; border-radius: 50%; }
+#close svg { margin: 0; }
+#close:hover { background: rgba(125,120,149,.18); }
+#close:focus { outline-color: #e61948; }
+.example { border-radius: 1em; padding: 1em 1.2em; display: flex; justify-content: space-between;
+  background: #131420; color: white; align-items: center; }
+.example small { font-size: .82em; color: #c7c3d9; }
+.example strong { display: block; font-size: 1.82em; letter-spacing: -.04em; white-space: nowrap; }
+.example svg { width: 24%; height: auto; padding: 1.65%; background: white; border-radius: 11%; fill: #141528;
+  stroke: none; margin: 0; }
+#understood { width: 100%; margin-top: 1.25em; background: #d91140; color: white; border-radius: 2em; min-height: 3.1em; }
+#understood:hover { background: #be0d36; }
+#understood:focus { outline-color: #93568a; }
+@media (prefers-color-scheme: dark) {
+  .panel { background: #24223f; color: #faf9ff; }
+  .panel p { color: #d6d0ea; }
+}
+@media (max-width: 640px) {
+  main { font-size: 15px; }
+  header { left: 5.7%; right: 5.7%; top: 3.2%; }
+  .logo { font-size: 1.5em; }
+  #entry { top: 21%; }
+  #hint { width: 86%; max-width: 28ch; line-height: 1.45; }
+  h1 { font-size: 1.94em; }
+  .join { max-width: 88%; width: 360px; margin-top: 24px; }
+  #digits b { height: 2.1em; font-size: 21px; font-size: clamp(21px, 5.6vw, 26px); }
+  .pill { margin-top: 24px; }
+  #pad { padding: 9px; }
+  .panel { padding: 1.3em; }
+  .panel h2 { font-size: 1.32em; }
+  #close { top: .3em; right: .35em; }
+  .example strong { font-size: 1.6em; }
+  footer { font-size: 12px; bottom: max(4.4%, env(safe-area-inset-bottom)); }
+  #message { font-size: .86em; }
+}
+@media (max-height: 519px) {
+  main { min-height: 320px; font-size: 14px; }
+  header { top: 1%; }
+  .logo { font-size: 1.35em; }
+  #entry { top: 15%; }
+  h1 { font-size: 1.9em; }
+  #hint { margin-top: .25em; max-width: none; font-size: 1em; }
+  .join { width: 340px; margin-top: 14px; }
+  #digits b { height: 44px; font-size: 23px; }
+  .pill { margin-top: 14px; padding: .55em 1.1em; }
+  #entry.open { top: 15%; }
+  #pad { padding: 5px 8px; margin-top: 10px; }
+  #keys button { height: 44px; margin-bottom: 4px; }
+  .actions button { height: 44px; }
+  #message { margin-top: 9px; padding: .26em .8em; }
+  footer { bottom: 3%; font-size: 12px; }
+  .panel { padding: 1.1em 1.5em; }
+  .panel p { margin: .55em 0; }
+  .example { padding: .5em 1em; }
+  #understood { margin-top: .7em; }
+}
 </style>
 </head>
 <body>
 <main>
-  <div id="ask">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5H14"/><path class="wave" d="M3 12.5a6.5 6.5 0 0 1 6.5 6.5M3 16a3 3 0 0 1 3 3M3 19h.01"/></svg>
-    <h1>LiteCast</h1>
-    <p id="message" role="status"></p>
-    <div id="digits" role="img" aria-label="Código vacío"></div>
+  <canvas aria-hidden="true"></canvas>
+  <header>
+    <div class="logo"><svg viewBox="0 0 36 32" aria-hidden="true"><path d="M3 10V7Q3 3 7 3H29Q33 3 33 7V23Q33 27 29 27H22"/><path stroke="#ff5879" d="M3 15a12 12 0 0 1 12 12M3 21a6 6 0 0 1 6 6M3 27h.01"/></svg>LiteCast</div>
+    <button id="help" type="button" aria-haspopup="dialog" aria-controls="guide"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.25"/><path d="M9.4 9a2.68 2.68 0 0 1 5.3.45c0 2.24-2.7 2.28-2.7 4M12 17h.01"/></svg>Ayuda</button>
+  </header>
+  <div id="entry">
+    <div class="intro">
+      <h1>Conecta tu consola</h1>
+      <p id="hint">Introduce los 8 dígitos que aparecen junto al QR.</p>
+    </div>
+    <div class="join">
+      <button id="digits" type="button" aria-label="Introducir código de conexión" aria-controls="pad" aria-expanded="false"><b></b><b></b><b></b><b></b><i></i><b></b><b></b><b></b><b></b></button>
+      <div id="message" role="status"></div>
+      <div id="pad" hidden>
+        <div id="keys" role="group" aria-label="Teclado numérico">
+          <button type="button">1</button><button type="button">2</button><button type="button">3</button><button type="button">4</button><button type="button">5</button>
+          <button type="button">6</button><button type="button">7</button><button type="button">8</button><button type="button">9</button><button type="button">0</button>
+        </div>
+        <div class="actions">
+          <button type="button" id="delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h11q2 0 2 2v12q0 2-2 2H9L2 12Z M11 9l6 6m0-6-6 6"/></svg>Borrar</button>
+          <button type="button" id="hide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>Ocultar</button>
+        </div>
+      </div>
+      <div id="choices">
+        <button class="pill" id="go" type="button" hidden>Abrir</button>
+        <button id="toggle" class="pill" type="button" aria-controls="pad" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1.5" y="5" width="21" height="14" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 15.3h8"/></svg><span id="toggle-text">Mostrar teclado</span></button>
+      </div>
+    </div>
   </div>
-  <div id="keys"></div>
+  <footer><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8a16.3 16.3 0 0 1 20 0M5.4 11.5a11 11 0 0 1 13.2 0M8.7 15a5.6 5.6 0 0 1 6.6 0"/><circle cx="12" cy="18.5" r="1" fill="currentColor"/></svg>Usa la misma red wifi que tu consola.</footer>
+  <div id="guide" hidden>
+    <div class="panel" role="dialog" aria-modal="true" aria-labelledby="where">
+      <button id="close" type="button" aria-label="Cerrar ayuda"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+      <h2 id="where">¿Dónde está el código?</h2>
+      <p>Abre LiteCast en tu Switch. Si la transmisión está apagada, pulsa A. Verás dos grupos de cuatro números a la izquierda del QR.</p>
+      <div class="example" aria-hidden="true"><div><small>Código de conexión</small><strong>•••• &nbsp;••••</strong></div>
+        <svg viewBox="0 0 21 21" fill="#141528" aria-hidden="true" shape-rendering="crispEdges"><path fill-rule="evenodd" d="M0 0h7v7H0ZM1 1h5v5H1ZM2 2h3v3H2ZM14 0h7v7h-7ZM15 1h5v5h-5ZM16 2h3v3h-3ZM0 14h7v7H0ZM1 15h5v5H1ZM2 16h3v3H2Z"/><path d="M9 0h2v2H9zm3 1h1v5h-1zM8 3h2v4H8zm2 3h2v3h-2zM0 9h3v3H0zm4-1h2v2H4zm3 1h2v4H7zm-4 2h2v2H3zm6 0h4v2H9zm4-3h4v2h-4zm5 0h3v4h-3zM9 14h1v7H9zm2 1h3v2h-3zm4-4h2v3h-2zm3 2h3v3h-3zm-6 5h4v3h-4zm5-1h2v2h-2zm3 1h1v3h-1z"/></svg>
+      </div>
+      <button type="button" id="understood">Entendido</button>
+    </div>
+  </div>
 </main>
 <script>
 // El código lleva dentro la dirección de la consola: se calcula aquí y no se envía a ningún sitio.
@@ -79,9 +209,10 @@ function addressOf(code) {  // '12345678' -> '192.168.1.50', o null si hay algú
 </script>
 <script>
 (function () {
-  var HELP = 'Código de tu consola, en su mismo wifi';
-  var digits = '', KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Borrar', '0', 'Abrir'];
   function $(id) { return document.getElementById(id); }
+  var slots = $('digits').getElementsByTagName('b');
+  var keys = Array.prototype.slice.call($('keys').getElementsByTagName('button'));
+  var digits = '', previousFocus;
 
   function remembered(value) {
     try {
@@ -90,79 +221,117 @@ function addressOf(code) {  // '12345678' -> '192.168.1.50', o null si hay algú
     } catch (e) { return ''; }  // Navegación privada, o una TV sin memoria
   }
 
-  function show(message, error) {
-    var html = '', i;
-    for (i = 0; i < 8; i++) {
-      html += '<b class="' + (i === 3 ? 'half ' : '') + (i === digits.length ? 'now' : '') + '">' + (digits.charAt(i) || '&nbsp;') + '</b>';
+  function show(message) {
+    var invalid = digits.length === 8 && !addressOf(digits);
+    for (var i = 0; i < slots.length; i++) {
+      slots[i].textContent = digits.charAt(i);
+      slots[i].className = i === digits.length ? 'now' : '';
     }
-    $('digits').innerHTML = html;
-    $('digits').setAttribute('aria-label', digits ? 'Código: ' + digits.split('').join(' ') : 'Código vacío');
-    $('message').textContent = message || HELP;
-    $('message').className = error ? 'error' : '';
-    $('go').disabled = !addressOf(digits);
+    $('digits').setAttribute('aria-label', digits ? 'Código ' + digits.split('').join(' ') : 'Introducir código de conexión');
+    $('message').className = invalid ? 'error' : '';
+    $('message').textContent = invalid ? 'Código incorrecto. Revisa los 8 dígitos.' : message || '';
+    $('go').hidden = digits.length !== 8 || invalid;
+    $('toggle-text').textContent = $('go').hidden ? 'Mostrar teclado' : 'Cambiar código';
+  }
+
+  function keyboard(open) {
+    $('entry').className = open ? 'open' : '';
+    $('pad').hidden = !open;
+    $('toggle').setAttribute('aria-expanded', String(open));
+    $('digits').setAttribute('aria-expanded', String(open));
+    if (open) keys[0].focus();
+    else ($('go').hidden ? $('toggle') : $('go')).focus();
+  }
+
+  function guide(open) {
+    if (open) previousFocus = document.activeElement;
+    $('guide').hidden = !open;
+    if (open) $('understood').focus();
+    else (previousFocus && previousFocus !== document.body ? previousFocus : $('help')).focus();
   }
 
   function connect() {
     var ip = addressOf(digits);
     if (!ip) return;
     remembered(digits);
-    show('Abriendo…');
-    location.href = 'http://' + ip + ':8080/#' + digits;  // Con el código, allí ya no hay que escribir nada para jugar
+    show('Abriendo LiteCast…');
+    location.href = 'http://' + ip + ':8080/#' + digits;
   }
 
   function press(key) {
-    if (key === 'Abrir') return connect();
-    if (key === 'Borrar') {
-      digits = digits.slice(0, -1);
-    } else {
-      if (digits.length === 8) digits = '';  // Había uno completo: empieza otro
-      digits += key;
-    }
-    if (digits.length < 8) show();
-    else if (addressOf(digits)) connect();
-    else show('Código incorrecto', true);
+    if (key === 'Borrar') digits = digits.slice(0, -1);
+    else digits = (digits.length === 8 ? '' : digits) + key;
+    if (digits.length === 8 && addressOf(digits)) connect();
+    else show();
   }
 
-  // Botones grandes en vez de una casilla: así no sale el teclado de la TV y se usan con las flechas del mando.
-  for (var i = 0; i < KEYS.length; i++) (function (key) {
-    var button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = key;
-    if (key.length > 1) button.className = 'word';
-    if (key === 'Abrir') button.id = 'go';
-    button.onclick = function () { press(key); };
-    $('keys').appendChild(button);
-  })(KEYS[i]);
+  keys.forEach(function (button) {
+    button.onclick = function () { press(button.textContent); };
+  });
+  $('delete').onclick = function () { press('Borrar'); };
+  $('hide').onclick = function () { keyboard(false); };
+  $('digits').onclick = function () { keyboard($('pad').hidden); };
+  $('toggle').onclick = function () { keyboard(true); };
+  $('go').onclick = connect;
+  $('help').onclick = function () { guide(true); };
+  $('close').onclick = $('understood').onclick = function () { guide(false); };
+  $('guide').onclick = function (event) { if (event.target === this) guide(false); };
+
+  // Navegación por filas para mandos de TV. Borrar y Ocultar se reparten la última fila.
+  function move(key, active) {
+    var at = keys.indexOf(active);
+    if ($('pad').hidden) {
+      if (key === 38) $('help').focus();
+      else if (!$('go').hidden) (key === 39 ? $('toggle') : $('go')).focus();
+      else keyboard(true);
+    } else if (active === $('delete') || active === $('hide')) {
+      if (key === 38) keys[active === $('delete') ? 6 : 8].focus();
+      else if (key === 37 || key === 39) $(key === 37 ? 'delete' : 'hide').focus();
+    } else if (at < 0) keys[0].focus();
+    else if (key === 38 && at < 5) $('help').focus();
+    else if (key === 40 && at >= 5) $(at < 8 ? 'delete' : 'hide').focus();
+    else (keys[at + [-1, -5, 1, 5][key - 37]] || active).focus();
+  }
 
   document.addEventListener('keydown', function (event) {
-    var code = event.keyCode, keys = $('keys').children, at = -1, next, i;
+    var key = event.keyCode, active = document.activeElement, arrow = key >= 37 && key <= 40;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (code >= 48 && code <= 57) return press(String(code - 48));
-    if (code >= 96 && code <= 105) return press(String(code - 96));
-    if (code === 8) { event.preventDefault(); return press('Borrar'); }
-    if (code < 37 || code > 40) return;
-    for (i = 0; i < keys.length; i++) if (keys[i] === document.activeElement) at = i;
-    next = at < 0 ? 0 : at + [-1, -3, 1, 3][code - 37];
+    if (!$('guide').hidden) {
+      if (key === 27) guide(false);
+      else if (key === 9 || arrow) $(active === $('close') ? 'understood' : 'close').focus();
+      else return;
+    } else if (key >= 48 && key <= 57) press(String(key - 48));
+    else if (key >= 96 && key <= 105) press(String(key - 96));
+    else if (key === 8 || key === 46) press('Borrar');
+    else if (key === 27 && !$('pad').hidden) keyboard(false);
+    else if (arrow) move(key, active);
+    else if (key === 13 && active === document.body) {
+      if (!$('go').hidden) connect();
+      else keyboard(true);
+    } else return;
     event.preventDefault();
-    if (keys[next] && !keys[next].disabled) keys[next].focus();
   });
 
   document.addEventListener('paste', function (event) {
+    if (!$('guide').hidden) return;
     var data = event.clipboardData && event.clipboardData.getData('text') || '';
     data = data.replace(/[^0-9]/g, '');
     if (data.length !== 8) return;
-    digits = data.slice(0, 7);
-    press(data.charAt(7));
+    event.preventDefault();
+    digits = '';
+    press(data);
   });
 
-  // El código de la dirección (#12345678, sirve como favorito) o el de la última vez. Espera a que alguien pulse.
-  digits = addressOf(location.hash.slice(1)) ? location.hash.slice(1) : addressOf(remembered()) ? remembered() : '';
-  show(digits ? 'Tu consola. Pulsa Abrir.' : '');
+  // Los favoritos y el último código esperan a que se pulse Abrir.
+  var hash = location.hash.slice(1), saved = remembered();
+  digits = addressOf(hash) ? hash : addressOf(saved) ? saved : '';
+  show();
   if (digits) $('go').focus();
-  window.addEventListener('pageshow', function (event) {  // Al volver atrás desde la consola
-    if (event.persisted) show(digits ? 'Tu consola. Pulsa Abrir.' : '');
+  window.addEventListener('pageshow', function (event) {
+    if (event.persisted) { show(); keyboard(false); }
   });
 })();
 </script>
+<script src="horizonte.js"></script>
 </body>
 </html>
