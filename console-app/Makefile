@@ -41,7 +41,7 @@ TARGET		:=	LiteCast
 BUILD		:=	build
 APP_TITLE	:=	LiteCast
 APP_AUTHOR	:=	LiteCast
-APP_VERSION	:=	0.9.15
+APP_VERSION	:=	0.9.16
 SOURCES		:=	source code
 DATA		:=	data
 INCLUDES	:=	protocol code
@@ -62,7 +62,7 @@ CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
-LIBS	:= -lnx
+LIBS	:= -lnx -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing

@@ -9,150 +9,220 @@
 <link rel="icon" href="data:,">
 <title>LiteCast</title>
 <style>
-html, body { margin: 0; height: 100%; background: #0d0d12; color: #fff; overflow: hidden;
-  font: 16px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
-video, #screen { position: fixed; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; background: #0d0d12; }
-svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-button { font: inherit; font-weight: 600; color: #fff; border: 0; border-radius: 14px; margin: 0; padding: 0 20px;
-  min-height: 56px; background: #2b2b36; cursor: pointer; -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation; }
-button:active { background: #454553; }
-button:focus { outline: 3px solid #fff; outline-offset: 2px; }
-button.main { background: #e4002b; }
-button.main:active { background: #b80022; }
+* { box-sizing: border-box; }
 [hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: #101117; color: white; overflow: hidden;
+  font: 16px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+video, #screen, #controls, #join { position: fixed; top: 0; left: 0; right: 0; bottom: 0; }
+video, #screen { width: 100%; height: 100%; object-fit: contain; background: #101117; }
+svg { display: block; width: 1.4em; height: 1.4em; flex: none; fill: none; stroke: currentColor;
+  stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+button { display: flex; align-items: center; justify-content: center; white-space: nowrap; color: inherit;
+  font: inherit; font-weight: 600; letter-spacing: -.018em; border: 0; border-radius: 4em; margin: 0;
+  min-height: 44px; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation; transition: transform .12s, background-color .15s; }
+button svg { margin-right: .45em; }
+button:active { transform: scale(.95); }
+button:focus { outline: 3px solid #161826; outline-offset: 2px; }
+button:focus:not(:focus-visible) { outline: none; }
+.glass { color: #151620; background: rgba(249,250,255,.88); border: 1px solid rgba(255,255,255,.65);
+  box-shadow: 0 5px 24px rgba(6,6,21,.18), inset 0 1px 2px rgba(255,255,255,.3);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3); }
+#home, #bar, #status, #me, #wifi, #metrics, #back { position: fixed; }
+#home, #bar, #status { left: 50%; transform: translateX(-50%); }
+#home, #bar, .brand, .options { display: flex; align-items: center; }
+#home { top: 12%; padding: 1em 1em 1em 1.5em; border-radius: 1.75em; font-size: 20px;
+  font-size: clamp(17px, 2.22vw, 36px); max-width: 94%; width: max-content; }
+.brand { font-weight: 750; letter-spacing: -.055em; font-size: 1.68em; line-height: 1.1; }
+.brand svg { width: 1.18em; height: 1.18em; margin-right: .24em; stroke-width: 1.85; }
+.wave { stroke: #de1539; }
+#home-status { margin: .35em 0 0; color: #424452; font-size: .8em; font-weight: 500; max-width: 18em; }
+#home-status:before, #me:before { content: ""; display: inline-block; width: .56em; height: .56em;
+  margin-right: .48em; border-radius: 50%; background: #e7991a; vertical-align: .07em; }
+#home-status.ready:before { background: #159a57; }
+.options { margin-left: 2.35em; }
+.options button { width: 7.55em; height: 3.2em; background: rgba(16,17,23,.09); }
+.options button + button { margin-left: .5em; }
+.options button:hover, #bar button:hover, #bar button[aria-pressed=true] { background: rgba(255,255,255,.76); }
+.options button.main, #bar #play { background: #de1539; color: white;
+  box-shadow: inset 0 1px 2px rgba(255,255,255,.32), 0 2px 7px rgba(132,0,25,.12); }
+.options .main:hover, #bar #play:hover { background: #c4092c; }
 
-/* Inicio: la imagen ya se ve detrás */
-#home { position: fixed; top: 0; right: 0; bottom: 0; left: 0; overflow: auto; text-align: center;
-  background: rgba(13, 13, 18, .86); }
-#home div { position: absolute; top: 50%; left: 50%; width: 88%; max-width: 24em;
-  -webkit-transform: translate(-50%, -50%); transform: translate(-50%, -50%); }
-#home svg { width: 72px; height: 72px; margin: 0 auto 8px; stroke-width: 1.6; }
-#home svg .wave { stroke: #ff4d63; }
-#home h1 { margin: 0; font-size: 2.1em; line-height: 1.1; letter-spacing: -.02em; }
-#home p { margin: 6px 0 24px; min-height: 1.35em; color: #c3c3cf; }
-#home button { width: 47%; margin: 0 1%; min-height: 72px; font-size: 1.25em; }
-
-/* Avisos: mensaje arriba en el centro, jugador a la izquierda y wifi a la derecha */
-#status, #me, #wifi { position: fixed; top: 16px; top: calc(12px + env(safe-area-inset-top)); box-sizing: border-box;
-  padding: 8px 14px; border-radius: 12px; background: rgba(20, 20, 28, .9); font-weight: 600; }
-#status { left: 50%; -webkit-transform: translateX(-50%); transform: translateX(-50%); width: max-content; max-width: 56%;
-  text-align: center; font-variant-numeric: tabular-nums; }
-#me { left: 16px; left: calc(12px + env(safe-area-inset-left)); transition: opacity .2s; }
-#me.p2 { background: #e4002b; } #me.p3 { background: #0a6fd6; } #me.p4 { background: #17813a; }
-#wifi { right: 16px; right: calc(12px + env(safe-area-inset-right)); background: #ffc53d; color: #1d1500; }
-
-#bar { position: fixed; left: 50%; bottom: 16px; bottom: calc(12px + env(safe-area-inset-bottom));
-  -webkit-transform: translateX(-50%); transform: translateX(-50%); padding: 6px; border-radius: 18px;
-  background: rgba(20, 20, 28, .9); white-space: nowrap; font-size: 0; transition: opacity .2s; }
-#bar button { width: 84px; min-height: 60px; padding: 6px 2px; background: transparent; font-size: 13px; line-height: 1.2; }
-#bar button:active, #bar button[aria-pressed="true"] { background: #454553; }
-#bar button#play { background: #e4002b; }
-#bar button#play.on { background: transparent; }
-#bar svg { width: 26px; height: 26px; margin: 0 auto 3px; }
-#mute .off, #mute.muted .loud { display: none; }
-#mute.muted .off { display: inline; }
-.idle #bar, .idle #me { opacity: 0; pointer-events: none; }
+/* La barra y los avisos flotan sobre el vídeo sin alterar su tamaño. */
+#bar, #back, #me { transition: opacity .2s; }
+#bar { bottom: 18px; bottom: max(12px, 2.2vw, env(safe-area-inset-bottom)); padding: .35em;
+  border-radius: 4em; font-size: 17px; font-size: clamp(15px, 1.94vw, 30px); width: max-content; max-width: 98%; }
+#bar button { position: relative; height: 2.9em; padding: 0 .86em; }
+#bar #play { padding: 0 1.16em; margin-right: .32em; }
+#bar #play.on { background: rgba(16,17,23,.09); color: inherit; box-shadow: none; }
+#bar #full:before, #bar #stats:before { content: ""; position: absolute; left: 0; width: 1px;
+  height: 1.1em; background: rgba(21,22,32,.18); }
+#mute .off, #mute.muted .loud, #play .exit, #play.on .game, #full .shrink, #full.expanded .expand { display: none; }
+#mute.muted .off, #play.on .exit, #full.expanded .shrink { display: block; }
+#back, #status, #me, #wifi, #metrics { top: 16px; top: calc(14px + env(safe-area-inset-top));
+  font-size: 16px; font-size: clamp(14px, 1.55vw, 25px); font-weight: 600; border-radius: 2em; padding: .55em .92em; }
+#back, #me { left: 18px; left: max(16px, 2.5vw, env(safe-area-inset-left)); }
+#metrics, #wifi { right: 18px; right: max(16px, 2.5vw, env(safe-area-inset-right)); }
+#metrics { font-variant-numeric: tabular-nums; }
+#wifi { color: #1d1500; background: #ffc53d; }
+#me:before { background: #666875; }
+#me.p2:before { background: #de1539; } #me.p3:before { background: #0a6fd6; } #me.p4:before { background: #17813a; }
+#status { text-align: center; max-width: 58%; width: max-content; }
+#status.connecting { top: 50%; transform: translate(-50%, -50%); padding: .9em 1.4em; }
+.connecting:before { content: ""; display: inline-block; width: .92em; height: .92em; margin-right: .6em;
+  vertical-align: -.18em; border: .14em solid rgba(21,22,32,.18); border-top-color: #de1539;
+  border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.idle #bar, .idle #back, .idle #me { opacity: 0; pointer-events: none; }
 .idle { cursor: none; }
 .only video, .only #screen { visibility: hidden; }
+.only #me { opacity: 1; }
+.only #status { top: 50%; transform: translate(-50%, -50%); background: transparent; border: none;
+  color: #dddfea; box-shadow: none; }
 
-/* Código para jugar: teclado propio, que en la TV se usa con las flechas */
-#join { position: fixed; top: 0; right: 0; bottom: 0; left: 0; overflow: auto; background: #0d0d12; text-align: center; }
-#join h1 { margin: 0; font-size: 1.5em; line-height: 1.15; }
-#join p { margin: 4px 0 14px; color: #c3c3cf; }
-#join p.error { color: #ff8f9c; }
-#pad { box-sizing: border-box; width: 100%; max-width: 21em; margin: 0 auto; padding: 5vh 16px 16px; }
-#digits { margin-bottom: 14px; white-space: nowrap; font-size: 0; }
-#digits b { display: inline-block; box-sizing: border-box; width: 10.6%; height: 54px; margin: 0 .7%; border-radius: 10px;
-  background: #1f1f29; border: 2px solid #4a4a5a; font-size: 28px; line-height: 50px; vertical-align: top;
-  font-variant-numeric: tabular-nums; }
-#digits b.now { border-color: #fff; }
+/* Teclado propio para el móvil, las flechas y el control remoto de la TV. */
+body[data-joining] > :not(#join):not(video):not(canvas) { visibility: hidden; }
+#join { display: flex; overflow: auto; background: rgba(9,10,18,.48);
+  -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
+#pad { width: 92%; max-width: 44em; margin: auto; padding: 1.65em; border-radius: 2em;
+  font-size: 18px; font-size: clamp(16px, 2vw, 30px); display: flex; align-items: center; }
+#ask { width: 55%; }
+#ask .brand { font-size: 1.1em; margin-bottom: 1.4em; }
+#join-title { font-size: 1.58em; line-height: 1.12; letter-spacing: -.045em; margin: 0; }
+#join-text { margin: .6em 0 1.5em; color: #50525f; max-width: 19em; }
+#join-text.error { color: #b00425; }
+#digits { display: flex; justify-content: space-between; }
+#digits b { position: relative; width: 10.6%; height: 1.85em; font-size: 1.56em; line-height: 1.85em;
+  background: rgba(255,255,255,.85); border-radius: .32em; text-align: center; font-variant-numeric: tabular-nums; }
+#digits b.now { box-shadow: inset 0 0 0 2px #de1539; }
+#digits b.now:after { content: ""; position: absolute; top: 25%; bottom: 25%; left: 50%; width: 2px; background: #de1539; }
 #digits b.half { margin-right: 4%; }
-#keys { font-size: 0; }
-#keys button { width: 31.33%; margin: 1%; min-height: 58px; padding: 0; font-size: 24px; }
-#keys button.word { font-size: 16px; background: transparent; }
+#keys { width: 39%; margin-left: 6%; display: flex; flex-wrap: wrap; }
+#keys button { width: 30.33%; margin: 1.5%; height: 2.32em; font-size: 1.35em; transition: transform .12s;
+  border-radius: .6em; background: rgba(255,255,255,.87); }
+#keys button.word { font-size: .84em; height: 3.73em; background: rgba(16,17,23,.08); border-radius: .94em; }
+#keys button:hover, #keys button:focus-visible { color: white; background: #de1539; }
+@media (max-width: 680px) and (orientation: portrait) {
+  #home { flex-direction: column; padding: 1.25em; }
+  .options { margin: 1.2em 0 0; }
+  .options button { width: 35vw; max-width: 8em; }
+  #pad { flex-direction: column; max-width: 24em; padding: 1.25em; }
+  #ask, #keys { width: 100%; }
+  #keys { margin: 1em 0 0; }
+  #ask .brand { margin-bottom: .9em; }
+  #join-text { margin-bottom: 1em; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  #home { top: 9%; font-size: clamp(14px, 2.45vw, 20px); }
+  #pad { padding: 1.1em; font-size: clamp(13px, 2.1vw, 18px); }
+  #keys button { height: 15vh; }
+  #keys button.word { height: 15vh; }
+}
+@media (max-width: 650px) {
+  #bar button, #bar #play { flex-direction: column; width: 22vw; min-width: 0; max-width: 7em; height: 4.3em; font-size: 12px; padding: 0; }
+  #bar svg { margin: 0 0 3px; width: 21px; height: 21px; }
+  #status { top: calc(68px + env(safe-area-inset-top)); max-width: 92%; }
+  #metrics { font-size: 12px; }
+}
 
-/* Botones en pantalla: solo en móviles y tabletas, así que aquí sí se puede usar CSS moderno. */
-#controls { --vh: 1vh; --zone: min(calc(var(--vh) * 36), 24vw); position: fixed; top: 0; right: 0; bottom: 0; left: 0;
-  touch-action: none; pointer-events: none; -webkit-user-select: none; user-select: none;
-  -webkit-touch-callout: none; font-weight: 700; }
-.side { position: absolute; bottom: max(8px, env(safe-area-inset-bottom)); display: flex; flex-direction: column;
-  align-items: center; gap: calc(var(--vh) * 3); pointer-events: auto; }
-.left { left: max(12px, env(safe-area-inset-left)); }
-.right { right: max(12px, env(safe-area-inset-right)); }
-.row { display: flex; gap: 6px; }
-.row i { width: calc(var(--zone) / 3); height: max(36px, calc(var(--vh) * 10)); border-radius: 12px; }
-.zone { position: relative; width: var(--zone); height: var(--zone); border-radius: 50%; }
-#controls i { display: flex; align-items: center; justify-content: center; box-sizing: border-box; font-style: normal;
-  background: rgba(43, 43, 54, .62); border: 1px solid rgba(255, 255, 255, .45); color: #fff; }
-#controls i.on { background: #fff; color: #0d0d12; }
-.zone i { position: absolute; width: 36%; height: 36%; border-radius: 50%; }
+/* Los contornos se dibujan dentro de las zonas de toque, sin reducir su alcance. */
+.touch { --vh: 1vh; --zone: min(calc(var(--vh) * 35), 22vw);
+  --safe: max(12px, env(safe-area-inset-left), env(safe-area-inset-right)); }
+@supports (height: 1dvh) { .touch { --vh: 1dvh; } }
+#controls { touch-action: none; pointer-events: none; -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none; font-weight: 650; --edge: rgba(255,255,255,.42); --fill: rgba(255,255,255,.045);
+  color: rgba(255,255,255,.8); text-shadow: 0 1px 3px rgba(0,0,0,.85); font-size: clamp(14px, calc(var(--zone)*.125), 26px); }
+.only #controls { --edge: rgba(255,255,255,.72); --fill: rgba(255,255,255,.11); color: white; }
+.side { position: absolute; bottom: max(calc(var(--vh)*4), env(safe-area-inset-bottom)); display: flex;
+  flex-direction: column; gap: calc(var(--vh)*2.2); }
+.left { left: var(--safe); align-items: flex-start; }
+.right { right: var(--safe); align-items: flex-end; }
+.row, .zone { display: flex; position: relative; pointer-events: auto; }
+.row { width: calc(var(--zone)*1.12); margin-bottom: calc(var(--vh)*5); }
+.row i { width: 33.33%; height: max(40px, calc(var(--vh)*11)); font-size: .84em; }
+.zone { width: var(--zone); height: var(--zone); border-radius: 50%; }
+.left .dpad { margin-left: calc(var(--zone)*.23); }
+.right .stick { margin-right: calc(var(--zone)*.23); }
+#controls i { display: flex; align-items: center; justify-content: center; position: relative; font-style: normal; }
+#controls .zone i { position: absolute; width: 36%; height: 36%; }
 .zone .n { top: 0; left: 32%; }
 .zone .s { bottom: 0; left: 32%; }
 .zone .w { left: 0; top: 32%; }
 .zone .e { right: 0; top: 32%; }
-.dpad i { border-radius: 12px; }
-.stick { background: rgba(43, 43, 54, .38); border: 1px solid rgba(255, 255, 255, .45); box-sizing: border-box; }
-.stick i { top: 25%; left: 25%; width: 50%; height: 50%; }
-.touch #stats { display: none; }
-/* La barra cabe siempre: entre los mandos o, en vertical, a lo ancho. */
-.touch #bar { display: flex; box-sizing: border-box; width: max-content;
-  max-width: calc(100% - 2 * min(36vh, 24vw) - 2 * max(12px, env(safe-area-inset-left)) - 24px); }
-@supports (height: 1dvh) { #controls { --vh: 1dvh; } }  /* Sin contar las barras del navegador */
-@media (orientation: portrait) {
-  .touch video, .touch #screen { top: calc(env(safe-area-inset-top) + 52px); height: 56.25vw; }
-  .touch #bar { top: calc(env(safe-area-inset-top) + 60px + 56.25vw); bottom: auto; max-width: calc(100% - 16px); }
-  #controls { --zone: min(40vw, calc(var(--vh) * 20)); }
-  .side { gap: calc(var(--vh) * 2); }
-  .row i { height: 48px; }
-  #status { top: calc(env(safe-area-inset-top) + 58px); max-width: 92%; }
-  .touch #status { top: calc(env(safe-area-inset-top) + 146px + 56.25vw); }
-}
-/* En horizontal las esquinas son de los botones: los avisos van entre ellos. */
+#controls i:before, .stick:before { content: ""; pointer-events: none; position: absolute; inset: 7%;
+  border: 1.5px solid var(--edge); border-radius: 50%; background: var(--fill);
+  box-shadow: 0 1px 3px rgba(0,0,0,.35), inset 0 1px 3px rgba(0,0,0,.24); transition: background .18s, border-color .18s; }
+#controls .row i:before { inset: 9% 5%; border-radius: 1em; }
+#controls i.on:before, .stick.active i:before { background: rgba(255,255,255,.26); border-color: white; transition: none; }
+#controls i.on { color: white; }
+#controls .dpad i:before { border-radius: 24% 24% 6% 6%; border-bottom: none; inset: 5% 10% 2%; }
+.dpad i:after { content: ""; width: 19%; height: 19%; transform: rotate(45deg); border: solid currentColor;
+  border-width: 2px 0 0 2px; filter: drop-shadow(0 1px 2px #333); }
+.dpad .s { transform: rotate(180deg); }
+.dpad .w { transform: rotate(-90deg); }
+.dpad .e { transform: rotate(90deg); }
+.stick:before { inset: 3%; background: none; }
+.stick:after { content: ""; position: absolute; inset: 4%; border-radius: 50%; pointer-events: none;
+  background: repeating-conic-gradient(transparent 0 44deg, currentColor 44deg 46deg, transparent 46deg 90deg);
+  transform: rotate(45deg); -webkit-mask: radial-gradient(closest-side, transparent 89%, black 90%);
+  mask: radial-gradient(closest-side, transparent 89%, black 90%); }
+#controls .stick i { top: 25%; left: 25%; width: 50%; height: 50%; }
+.stick i:after { content: ""; width: 11%; height: 11%; border-radius: 50%; background: currentColor; box-shadow: 0 1px 3px #333; }
+.touch #bar { padding: 4px; bottom: max(10px, env(safe-area-inset-bottom)); }
+.touch #bar button, .touch #bar #play { flex-direction: column; width: 5.8em; min-width: 0; height: 4.1em;
+  font-size: clamp(11px, 1.37vw, 17px); padding: 0; margin: 0; }
+.touch #bar svg { margin: 0 0 .18em; width: 1.7em; height: 1.7em; }
 @media (orientation: landscape) {
+  .touch #bar { max-width: calc(100% - 2 * var(--safe) - 2.46 * var(--zone) - 12px); }
+  .touch #bar #only { width: 6.6em; }
   .touch #me { left: 50%; transform: translateX(-50%); }
-  .touch #wifi { right: calc(min(36vh, 24vw) + 28px); }
-  .touch #status { top: calc(env(safe-area-inset-top) + 58px); }
+  .touch #wifi, .touch #metrics { right: 50%; transform: translateX(50%); top: calc(60px + env(safe-area-inset-top)); }
+  .touch #status { top: 30%; max-width: 40%; }
+  .touch.only #status { top: 50%; }
 }
-@media (max-width: 480px) {
-  #bar { display: flex; box-sizing: border-box; width: max-content; max-width: calc(100% - 16px); }
-  #bar button { width: 72px; font-size: 12px; }
+@media (orientation: landscape) and (max-width: 730px), (orientation: landscape) and (max-width: 959px) and (max-aspect-ratio: 16/10) {
+  .touch #bar button, .touch #bar #play { font-size: 0; height: 44px; width: 54px; max-width: none; border-radius: 50px; }
+  .touch #bar #only { width: 54px; }
+  .touch #bar button svg { width: 22px; height: 22px; margin: 0; }
 }
-@media (max-height: 560px) and (orientation: landscape) {
-  #pad { max-width: 40em; padding-top: 4vh; }
-  #ask { float: left; box-sizing: border-box; width: 46%; padding: 8vh 12px 0 0; }
-  #keys { margin-left: 48%; }
-  #keys button { min-height: 0; height: 20vh; }
+@media (orientation: portrait) {
+  .touch { --zone: min(38vw, calc((100 * var(--vh) - 56.25vw - 202px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) / 2)); }
+  .touch video, .touch #screen { top: calc(env(safe-area-inset-top) + 52px); height: 56.25vw; }
+  .touch #bar { top: calc(env(safe-area-inset-top) + 60px + 56.25vw); bottom: auto; max-width: 96%; }
+  .touch #status { top: calc(env(safe-area-inset-top) + 60px); max-width: 90%; }
+  .touch.only #status { top: calc(env(safe-area-inset-top) + 28vw); }
+  .side { gap: 10px; bottom: max(10px, env(safe-area-inset-bottom)); }
+  .row { margin-bottom: 0; }
+  .row i { height: 44px; }
+  #metrics { max-width: 58%; }
+  .touch #bar #only { flex-shrink: 0; }
 }
-@media (min-width: 1200px) {
-  html, body { font-size: 22px; }
-  #bar button { width: 128px; min-height: 84px; font-size: 18px; }
-  #bar svg { width: 34px; height: 34px; }
-  #home svg { width: 108px; height: 108px; }
-  #digits b { height: 74px; font-size: 38px; line-height: 70px; }
-  #keys button { min-height: 76px; font-size: 32px; }
-  #keys button.word { font-size: 22px; }
+@media (prefers-reduced-motion: reduce) {
+  button, #me, #bar, #back, #controls i:before { transition: none; }
+  .connecting:before { animation: none; }
 }
 </style>
 </head>
 <body>
 <video id="video" muted autoplay playsinline webkit-playsinline disableremoteplayback></video>
 <canvas id="screen" width="1280" height="720" hidden></canvas>
-<div id="me" hidden></div>
+<div class="glass" id="me" hidden></div>
 <div id="wifi" role="status" hidden>Cortes de wifi con la consola</div>
-<div id="status" role="status" hidden></div>
-<div id="bar" hidden>
-  <button id="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10a5 5 0 0 1 5 5.4l-.4 3.4a2.4 2.4 0 0 1-4.3 1.1L15.5 15h-7l-1.8 1.9a2.4 2.4 0 0 1-4.3-1.1L2 12.4A5 5 0 0 1 7 7zM8 9.5v3M6.5 11h3M15.5 11h.01M17.5 11h.01"/></svg><span id="play-text">Jugar</span></button>
-  <button id="only" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM12 6v5M9.5 8.5h5M12 16.5h.01"/></svg>Solo mando</button>
+<div class="glass" id="status" role="status" hidden></div>
+<div class="glass" id="metrics" hidden></div>
+<button class="glass" id="back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Inicio</button>
+<div class="glass" id="bar" role="group" aria-label="Transmisión" hidden>
+  <button id="play"><svg class="game" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10a5 5 0 0 1 5 5.4l-.4 3.4a2.4 2.4 0 0 1-4.3 1.1L15.5 15h-7l-1.8 1.9a2.4 2.4 0 0 1-4.3-1.1L2 12.4A5 5 0 0 1 7 7zM8 9.5v3M6.5 11h3M15.5 11h.01M17.5 11h.01"/></svg><svg class="exit" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6M9 12h12m-5-5 5 5-5 5"/></svg><span id="play-text">Jugar</span></button>
+  <button id="only" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM12 6v5M9.5 8.5h5M12 16.5h.01"/></svg><span id="only-text">Solo mando</span></button>
   <button id="mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="loud" d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18 7a7 7 0 0 1 0 10"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg><span id="mute-text">Sonido</span></button>
-  <button id="full"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>Pantalla</button>
+  <button id="full"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="expand" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="shrink" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg><span id="full-text">Pantalla</span></button>
   <button id="stats" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6M12 20V4M19 20v-10"/></svg>Datos</button>
 </div>
 <div id="controls" aria-hidden="true" hidden>
   <div class="side left">
     <div class="row"><i data-bit="8">ZL</i><i data-bit="6">L</i><i data-bit="11">−</i></div>
     <div class="zone stick" data-stick="0"><i></i></div>
-    <div class="zone dpad"><i class="n" data-bit="13">▲</i><i class="s" data-bit="15">▼</i><i class="w" data-bit="12">◀</i><i class="e" data-bit="14">▶</i></div>
+    <div class="zone dpad"><i class="n" data-bit="13"></i><i class="s" data-bit="15"></i><i class="w" data-bit="12"></i><i class="e" data-bit="14"></i></div>
   </div>
   <div class="side right">
     <div class="row"><i data-bit="10">+</i><i data-bit="7">R</i><i data-bit="9">ZR</i></div>
@@ -160,18 +230,21 @@ button.main:active { background: #b80022; }
     <div class="zone stick" data-stick="1"><i></i></div>
   </div>
 </div>
-<div id="home">
+<div id="home" class="glass">
   <div>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5H14"/><path class="wave" d="M3 12.5a6.5 6.5 0 0 1 6.5 6.5M3 16a3 3 0 0 1 3 3M3 19h.01"/></svg>
-    <h1>LiteCast</h1>
+    <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5H14"/><path class="wave" d="M3 12.5a6.5 6.5 0 0 1 6.5 6.5M3 16a3 3 0 0 1 3 3M3 19h.01"/></svg>LiteCast</div>
     <p id="home-status" role="status">Conectando…</p>
-    <button id="start" class="main">Ver</button><button id="start-play">Jugar</button>
+  </div>
+  <div class="options">
+    <button id="start" class="main"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 4v16l14-8z"/></svg>Ver</button>
+    <button id="start-play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10a5 5 0 0 1 5 5.4l-.4 3.4a2.4 2.4 0 0 1-4.3 1.1L15.5 15h-7l-1.8 1.9a2.4 2.4 0 0 1-4.3-1.1L2 12.4A5 5 0 0 1 7 7zM8 9.5v3M6.5 11h3M15.5 11h.01M17.5 11h.01"/></svg>Jugar</button>
   </div>
 </div>
 <div id="join" role="dialog" aria-modal="true" aria-labelledby="join-title" hidden>
-  <div id="pad">
+  <div id="pad" class="glass">
     <div id="ask">
-      <h1 id="join-title">Tu código</h1>
+      <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5H14"/><path class="wave" d="M3 12.5a6.5 6.5 0 0 1 6.5 6.5M3 16a3 3 0 0 1 3 3M3 19h.01"/></svg>LiteCast</div>
+      <h1 id="join-title">Código de conexión</h1>
       <p id="join-text" role="status"></p>
       <div id="digits" role="img" aria-label="Código"></div>
     </div>
@@ -607,7 +680,7 @@ button.main:active { background: #b80022; }
   }
 
   function onAudio(data, offset, stamp) {
-    if (!audio || audio.state !== 'running') return;
+    if (!home.hidden || !audio || audio.state !== 'running') return;
     var now = audio.currentTime, latency = audio.outputLatency || audio.baseLatency || 0, speed = 1;
     if (clockOffset !== null && performance.now() - videoSeenAt < 1000) {
       // Cuándo tiene que sonar para ir a la vez que la imagen, sin quedarse por debajo de lo que varía el wifi.
@@ -679,8 +752,9 @@ button.main:active { background: #b80022; }
     stopped = true;
     closeSocket();
     problem = why;
-    home.hidden = false;
-    $('bar').hidden = true;
+    closeCode();
+    if (playing) setPlaying(false);
+    goHome();
     $('start').hidden = $('start-play').hidden = true;
     render();
   }
@@ -774,7 +848,8 @@ button.main:active { background: #b80022; }
     if (on !== onlyPad) sendInput(MEDIA, 0, null, on ? 0 : 1);
     onlyPad = on;
     $('only').setAttribute('aria-pressed', on);
-    $('mute').hidden = on;
+    $('mute').hidden = $('stats').hidden = on;
+    $('only-text').textContent = on ? 'Ver vídeo' : 'Solo mando';
     layoutControls();
     render();
   }
@@ -790,7 +865,8 @@ button.main:active { background: #b80022; }
   function setPlaying(on) {
     playing = on;
     wasReady = false;
-    $('only').hidden = !on;
+    linking = on;
+    $('back').hidden = on;
     if (!on) setOnlyPad(false);
     $('play-text').textContent = on ? 'Salir' : 'Jugar';
     $('play').className = on ? 'on' : '';
@@ -798,7 +874,7 @@ button.main:active { background: #b80022; }
     layoutControls();
   }
 
-  var typed = '';
+  var typed = '', linking = false, fromHome = false;
 
   function showDigits() {
     var html = '', i;
@@ -809,19 +885,33 @@ button.main:active { background: #b80022; }
 
   function askCode(error) {
     typed = '';
+    clearTimeout(idleTimer);
+    document.body.className = '';
+    document.body.setAttribute('data-joining', '');
     $('join').hidden = false;
-    $('join-text').textContent = error || 'Los 8 números de la consola';
+    $('join-text').textContent = error || 'Introduce los 8 dígitos que aparecen en tu consola.';
     $('join-text').className = error ? 'error' : '';
     showDigits();
+    $('keys').firstChild.focus();
+  }
+
+  function closeCode() {
+    $('join').hidden = true;
+    document.body.removeAttribute('data-joining');
   }
 
   function pressKey(key) {
-    if (key === 'Cerrar') { $('join').hidden = true; return; }
+    if (key === 'Cerrar') {
+      closeCode();
+      (home.hidden ? $('play') : $('start-play')).focus();
+      wake();
+      return;
+    }
     typed = key === 'Borrar' ? typed.slice(0, -1) : typed + key;
     showDigits();
     if (typed.length < 8) return;
     code = typed;
-    $('join').hidden = true;
+    closeCode();
     startPlaying();
   }
 
@@ -837,9 +927,10 @@ button.main:active { background: #b80022; }
   function startPlaying() {
     openAudio();
     play();
+    fromHome = !home.hidden;
     enter();
-    say('Conectando el mando…');
     setPlaying(true);
+    say('Conectando el mando…');
     askToPlay();
     wake();
   }
@@ -852,6 +943,8 @@ button.main:active { background: #b80022; }
 
   function onPlayer(status, error, number) {
     if (!playing) return;
+    linking = status === STARTING;
+    layoutControls();
     if (status === STARTING) {
       say('Conectando el mando…');
     } else if (status === READY && wasReady) {
@@ -861,7 +954,7 @@ button.main:active { background: #b80022; }
       remember(code);
       // El mismo color que tiene su mando en la consola
       $('me').textContent = 'Jugador ' + number;
-      $('me').className = 'p' + number;
+      $('me').className = 'glass p' + number;
       $('me').hidden = false;
       say(touchDevice || hasGamepad ? '¡Listo! Si no apareces, reabre el juego.' : 'Conecta un mando y pulsa un botón.', 6);
     } else if (status === WAITING && error) {
@@ -872,7 +965,8 @@ button.main:active { background: #b80022; }
       setPlaying(false);
       say(null);
       remember(null);
-      askCode('Código incorrecto. Míralo otra vez.');
+      if (fromHome) goHome();
+      askCode('Código incorrecto. Comprueba los 8 dígitos e inténtalo de nuevo.');
     } else {
       var had = wasReady;
       setPlaying(false);
@@ -884,9 +978,14 @@ button.main:active { background: #b80022; }
 
   // Los botones en pantalla sobran si hay un mando conectado.
   function layoutControls() {
-    var show = playing && touchDevice && !hasGamepad;
+    $('only').hidden = !playing || linking;
+    var show = playing && !linking && touchDevice && !hasGamepad;
     $('controls').hidden = !show;
-    if (!show) { touchButtons = 0; touchSticks = [[0, 0], [0, 0]]; }
+    if (!show) {
+      touchButtons = 0;
+      touchSticks = [[0, 0], [0, 0]];
+      if (touchDevice) paintTouches();
+    }
     document.documentElement.className = (show ? 'touch' : '') + (onlyPad ? ' only' : '');
     // En iPhone la pantalla completa es la del vídeo, que taparía los botones.
     var root = document.documentElement;
@@ -936,7 +1035,7 @@ button.main:active { background: #b80022; }
   // El que empieza en un stick sigue siendo suyo aunque se salga.
   function onTouch(event) {
     event.preventDefault();
-    var bits = 0, sticks = [[0, 0], [0, 0]], i, j;
+    var bits = 0, sticks = [[0, 0], [0, 0]], i;
     for (i = 0; i < event.touches.length; i++) {
       var touch = event.touches[i], start = touch.target;
       var zone = start.closest ? start.closest('.zone') : null;
@@ -960,12 +1059,20 @@ button.main:active { background: #b80022; }
     }
     touchButtons = bits;
     touchSticks = sticks;
+    paintTouches();
+    pollInput();
+  }
+
+  function paintTouches() {
+    var bits = touchButtons, sticks = touchSticks, i, j;
     var keys = document.querySelectorAll('#controls [data-bit]');
     for (i = 0; i < keys.length; i++) keys[i].className = keys[i].className.replace(/ ?on$/, '') +
       (bits & 1 << keys[i].getAttribute('data-bit') ? ' on' : '');
     var knobs = document.querySelectorAll('.stick i');
-    for (j = 0; j < 2; j++) knobs[j].style.transform = 'translate(' + sticks[j][0] * 50 + '%,' + -sticks[j][1] * 50 + '%)';
-    pollInput();
+    for (j = 0; j < 2; j++) {
+      knobs[j].parentNode.classList.toggle('active', !!(sticks[j][0] || sticks[j][1]));
+      knobs[j].style.transform = 'translate(' + sticks[j][0] * 50 + '%,' + -sticks[j][1] * 50 + '%)';
+    }
   }
 
   ['touchstart', 'touchmove', 'touchend', 'touchcancel'].forEach(function (name) {
@@ -978,10 +1085,12 @@ button.main:active { background: #b80022; }
     else startPlaying();
   };
   $('start-play').onclick = $('play').onclick;
-  if (code !== null && touchDevice) {  // Un móvil con el código: lo normal es jugar.
-    $('start').className = '';
-    $('start-play').className = 'main';
+  function highlightMode() {
+    var quickPlay = code !== null && touchDevice;
+    $('start').className = quickPlay ? '' : 'main';
+    $('start-play').className = quickPlay ? 'main' : '';
   }
+  highlightMode();
   $('only').onclick = function () { setOnlyPad(!onlyPad); };
   window.addEventListener('blur', function () { if (playing) { touchButtons = 0; sendState(0, [0, 0, 0, 0]); } });
   setInterval(pollInput, 8);
@@ -993,11 +1102,15 @@ button.main:active { background: #b80022; }
     if (!message) message = padMessage;
     if (!message && onlyPad) message = 'Mira el juego en la consola o en la TV.';
     if (!message && connected && !frames) message = 'Esperando imagen…';
-    if (!message && showStats) {
-      message = (shownFps === null ? frames : shownFps) + ' fps · ' + (bytes * 8 / 1e6).toFixed(1) + ' Mbps';
-      if (!screenOn && videoDelay) message += ' · ' + Math.round(videoDelay) + ' ms';
+    $('metrics').hidden = !showStats || !home.hidden || onlyPad || !!message || !$('wifi').hidden;
+    if (!$('metrics').hidden) {
+      var stats = (shownFps === null ? frames : shownFps) + ' fps · ' + (bytes * 8 / 1e6).toFixed(1) + ' Mbps';
+      if (!screenOn && videoDelay) stats += ' · ' + Math.round(videoDelay) + ' ms';
+      $('metrics').textContent = stats;
     }
-    $('home-status').textContent = message || 'Conectado';
+    $('home-status').textContent = message || 'Consola conectada';
+    $('home-status').className = !message && connected ? 'ready' : '';
+    statusBox.className = linking && !problem ? 'glass connecting' : 'glass';
     statusBox.textContent = message || '';
     statusBox.hidden = !message || !home.hidden;
   }
@@ -1010,7 +1123,7 @@ button.main:active { background: #b80022; }
     var stopped = !shownAt || Math.max(worstPause, performance.now() - shownAt) > 100;
     rough.push(connected && !screenOn && !onlyPad && !document.hidden && gap > 250 && stopped ? 1 : 0);
     if (rough.length > 15) rough.shift();
-    $('wifi').hidden = rough.join('').replace(/0/g, '').length < 2;
+    $('wifi').hidden = !home.hidden || rough.join('').replace(/0/g, '').length < 2;
   }
 
   function everySecond() {
@@ -1031,8 +1144,27 @@ button.main:active { background: #b80022; }
 
   function enter() {
     home.hidden = true;
-    $('bar').hidden = false;
+    if (gain) gain.gain.value = muted ? 0 : 1;
+    $('back').hidden = $('bar').hidden = false;
   }
+
+  function goHome() {
+    home.hidden = false;
+    $('back').hidden = $('bar').hidden = $('wifi').hidden = true;
+    if (gain) gain.gain.value = 0;
+    if (showStats) toggleStats();
+    highlightMode();
+    say(null);
+    wake();
+  }
+
+  function updateFullscreen() {
+    var expanded = document.fullscreenElement || document.webkitFullscreenElement;
+    $('full').className = expanded ? 'expanded' : '';
+    $('full-text').textContent = expanded ? 'Reducir' : 'Pantalla';
+  }
+  document.addEventListener('fullscreenchange', updateFullscreen);
+  document.addEventListener('webkitfullscreenchange', updateFullscreen);
 
   function toggleFullscreen() {
     var root = document.documentElement, request = root.requestFullscreen || root.webkitRequestFullscreen;
@@ -1058,25 +1190,36 @@ button.main:active { background: #b80022; }
   function toggleStats() {
     showStats = !showStats;
     $('stats').setAttribute('aria-pressed', showStats);
-    if (!showStats) render();
+    render();
   }
 
   var idleTimer;
   function wake() {
     document.body.className = '';
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(function () {
-      if (!home.hidden) return;
-      document.body.className = 'idle';
-      if (document.activeElement) document.activeElement.blur();
-    }, 3000);
+    if (home.hidden && $('join').hidden) idleTimer = setTimeout(hideBar, 10000);
+  }
+
+  function hideBar() {
+    clearTimeout(idleTimer);
+    document.body.className = 'idle';
+    if (document.activeElement) document.activeElement.blur();
   }
 
   $('start').onclick = function () { openAudio(); play(); enter(); render(); wake(); };
+  $('back').onclick = goHome;
   $('mute').onclick = toggleMute;
   $('full').onclick = toggleFullscreen;
   $('stats').onclick = toggleStats;
-  ['mousemove', 'touchstart', 'click'].forEach(function (name) { document.addEventListener(name, wake); });
+  document.addEventListener('mousemove', function (event) {
+    if (!touchDevice || event.movementX || event.movementY) wake();
+  });
+  $('bar').addEventListener('touchstart', wake);
+  document.body.addEventListener('click', function (event) {
+    var surface = event.target === video || event.target === screenCanvas || event.target === document.body;
+    if (surface && home.hidden && $('join').hidden && !document.body.className) hideBar();
+    else wake();
+  });
 
   // Mando de la TV: las flechas eligen botón y OK lo pulsa.
   document.addEventListener('keydown', function (event) {
@@ -1089,6 +1232,7 @@ button.main:active { background: #b80022; }
       else if (key === 8) pressKey('Borrar');
       else if (key === 27) pressKey('Cerrar');
       else if (move) (keys[now < 0 ? 0 : now + move] || keys[now]).focus();
+      else if (key === 9) keys[(now + (event.shiftKey ? -1 : 1) + keys.length) % keys.length].focus();
       else return;
       event.preventDefault();
       return;
@@ -1099,14 +1243,17 @@ button.main:active { background: #b80022; }
     if (!home.hidden) {
       var first = $('start').className ? $('start') : $('start-play'), other = first === $('start') ? $('start-play') : $('start');
       var chosen = document.activeElement === first || document.activeElement === other;
-      if (key === 13 && !chosen) first.click();
+      if (key === 13 && !chosen) { event.preventDefault(); first.click(); }
       else if (key >= 37 && key <= 40) (document.activeElement === first ? other : first).focus();
+    } else if (key === 27) {
+      if (playing) leave();
+      else goHome();
     } else if (event.keyCode === 70) toggleFullscreen();  // F
     else if (event.keyCode === 77) toggleMute();  // M
     else if (step || wasIdle) {
-      var buttons = [$('play'), $('only'), $('mute'), $('full'), $('stats')].filter(function (b) { return !b.hidden; });
+      var buttons = [$('back'), $('play'), $('only'), $('mute'), $('full'), $('stats')].filter(function (b) { return !b.hidden; });
       var at = buttons.indexOf(document.activeElement), count = buttons.length;
-      buttons[at < 0 ? count - 2 : (at + (step || 0) + count) % count].focus();
+      buttons[at < 0 ? buttons.indexOf($('play')) : (at + (step || 0) + count) % count].focus();
       event.preventDefault();
     }
   });

@@ -102,7 +102,11 @@ Bluetooth o cable) o, en móviles y tabletas, con los botones que aparecen en pa
 - En iPhone, añade la página a la pantalla de inicio para verla sin las barras de Safari.
 - Todo va por el wifi de casa: desde otra red no se puede entrar.
 
-Teclas en la página: `F` pantalla completa, `M` silenciar. Con el mando de la TV, flechas y OK.
+Pulsa **Ver** para mirar la transmisión. Toca el centro de la imagen para mostrar u ocultar la barra inferior con
+**Jugar**, **Sonido**, **Pantalla** y **Datos**. La barra se oculta sola tras diez segundos de inactividad.
+Al pulsar **Jugar**, si hace falta el código, se envía al escribir el octavo dígito. **Cerrar** vuelve a la vista anterior.
+
+En el teclado, `F` cambia la pantalla completa, `M` silencia y `Esc` vuelve atrás. Con el mando de la TV usa las flechas y OK.
 
 ## Límites
 
@@ -131,7 +135,7 @@ Las últimas líneas se leen también por wifi, en `http://IP/registro`.
 | `console/video/` | Cabecera H.264 de baja latencia |
 | `console/encoder/` | Captura de la pantalla y codificador propios, y control de calidad (`enc_rate.c`). `third_party/` son las descripciones del chip que publica NVIDIA |
 | `console-test/` | `LiteCast-Prueba.nro`: banco de pruebas de la captura y el codificador; se actualiza por wifi mientras está abierta y guarda un informe en `/config/litecast/prueba`. También instala LiteCast por wifi |
-| `console-app/` | App del menú homebrew. `qr.c` genera el QR |
+| `console-app/` | App del menú homebrew. `ui.c` dibuja la pantalla y `qr.c` genera el QR. `third_party/` es la librería de letras stb_truetype |
 | `console-ultrahand/` | Paquete de Ultrahand |
 | `mac/` | App nativa, consola simulada (`litecast-sim`) y medidor (`litecast-probe`) |
 

@@ -1,13 +1,14 @@
 // App de LiteCast para el menú homebrew: muestra el código y su QR, permite cambiarlo,
 // y enciende o apaga el módulo sin reiniciar la consola.
-#include <stdarg.h>
+#include <string.h>
 #include <stdio.h>
+#include <sys/socket.h>
 #include <arpa/inet.h>
 #include <switch.h>
 
 #include "connect_code.h"
 #include "protocol.h"
-#include "qr.h"
+#include "ui.h"
 
 #define PROGRAM_ID  0x00FF00004C434153ULL
 #define STATUS_PATH "sdmc:/config/litecast/status.ini"
@@ -50,78 +51,57 @@ static bool read_code(char text[10]) {
     return found;
 }
 
-// Texto a la izquierda y QR a la derecha; la pantalla tiene 80x45 caracteres cuadrados.
-#define TEXT_COLUMN  4
-#define QR_ROW       6
-#define QR_COLUMN    43
-#define QR_MARGIN    4   // Los lectores necesitan un borde blanco de cuatro módulos.
+static Framebuffer fb;
 
-static void draw_qr(const char *url) {
-    uint8_t qr[QR_SIZE][QR_SIZE];
-    if (!qr_encode(url, qr))
-        return;
-    for (int y = -QR_MARGIN; y < QR_SIZE + QR_MARGIN; y++) {
-        printf("\x1b[%d;%dH", QR_ROW + QR_MARGIN + y, QR_COLUMN);
-        for (int x = -QR_MARGIN; x < QR_SIZE + QR_MARGIN; x++) {
-            bool black = y >= 0 && y < QR_SIZE && x >= 0 && x < QR_SIZE && qr[y][x];
-            printf(black ? "\x1b[0m " : "\x1b[107m ");
-        }
+static bool init_screen(void) {
+    PlFontData font;
+    if (R_FAILED(plInitialize(PlServiceType_User))) return false;
+    if (R_SUCCEEDED(plGetSharedFontByType(&font, PlSharedFontType_Standard)) && ui_init(font.address) &&
+        R_SUCCEEDED(framebufferCreate(&fb, nwindowGetDefault(), UI_WIDTH, UI_HEIGHT, PIXEL_FORMAT_RGBA_8888, 2))) {
+        if (R_SUCCEEDED(framebufferMakeLinear(&fb))) return true;
+        framebufferClose(&fb);
     }
-    printf("\x1b[0m");
+    plExit();
+    return false;
 }
 
-static void draw_line(int row, const char *fmt, ...) {
-    printf("\x1b[%d;%dH", row, TEXT_COLUMN);
-    va_list args;
-    va_start(args, fmt);
-    vprintf(fmt, args);
-    va_end(args);
-}
-
-static void draw(bool running, Result last_error) {
+static void draw(bool graphical, bool running, Result last_error) {
+    static ConnectionScreen previous;
+    static bool drawn;
+    ConnectionScreen screen = { .running = running, .error = last_error };
     u32 ip = 0;
-    bool online = R_SUCCEEDED(nifmGetCurrentIpAddress(&ip)) && ip;
-
-    consoleClear();
-    draw_line(4, "\x1b[1mLITECAST\x1b[0m");
-    if (!online) {
-        draw_line(7, "\x1b[33mSin wifi.\x1b[0m Conecta la consola.");
-    } else if (running) {
-        const char *address = inet_ntoa((struct in_addr){ .s_addr = ip });
-        char url[QR_MAX_TEXT + 1], code[10];
-        if (read_code(code)) {
-            snprintf(url, sizeof(url), "http://%s:%d/#%.4s%s", address, LC_PORT, code, code + 5);
-            draw_qr(url);
-            draw_line(8, "\x1b[1mTU CODIGO\x1b[0m");
-            draw_line(10, "   \x1b[1;32m%s\x1b[0m", code);
-        } else {
-            draw_line(8, "Preparando el codigo...");
-        }
-        draw_line(14, "\x1b[1mMOVIL\x1b[0m");
-        draw_line(16, "Escanea el QR");
-        draw_line(19, "\x1b[1mTV U ORDENADOR\x1b[0m");
-        draw_line(21, "\x1b[32m" CONNECT_PAGE "\x1b[0m");
-        draw_line(23, "Si no abre: \x1b[32m%s:%d\x1b[0m", address, LC_PORT);
-        draw_line(27, "Usa el mismo wifi que la consola.");
+    if (R_SUCCEEDED(nifmGetCurrentIpAddress(&ip)) && ip) {
+        inet_ntop(AF_INET, &ip, screen.address, sizeof(screen.address));
+        if (running && read_code(screen.code))
+            snprintf(screen.url, sizeof(screen.url), "http://%.15s:%d/#%.4s%.4s",
+                     screen.address, LC_PORT, screen.code, screen.code + 5);
+    }
+    if (drawn && !memcmp(&screen, &previous, sizeof(screen))) return;
+    previous = screen;
+    drawn = true;
+    if (graphical) {
+        u32 stride;
+        u32 *buffer = framebufferBegin(&fb, &stride);
+        ui_draw(buffer, stride, &screen);
+        framebufferEnd(&fb);
     } else {
-        draw_line(7, "Enciendela para ver como conectarte.");
+        // Si no se puede abrir la fuente compartida, se conserva el acceso manual.
+        consoleClear();
+        printf("\n   LiteCast  |  %s\n\n", running ? "Encendida" : "Apagada");
+        if (!screen.address[0]) printf("   Sin wifi. Conecta la consola.\n");
+        else if (running) printf("   Codigo: %s\n   " CONNECT_PAGE "  |  %s:%d\n",
+                                 screen.code[0] ? screen.code : "Preparando...", screen.address, LC_PORT);
+        if (last_error) printf("   Error 0x%x. Revisa la carpeta atmosphere.\n", last_error);
+        printf("\n   A  %s   %s   +  Salir", running ? "Apagar" : "Encender", running ? "Y  Cambiar codigo" : "");
+        consoleUpdate(NULL);
     }
-    draw_line(32, "Transmision: %s", running ? "\x1b[32mencendida\x1b[0m" : "\x1b[31mapagada\x1b[0m");
-    if (R_FAILED(last_error)) {
-        draw_line(34, "\x1b[31mNo se pudo cambiar (0x%x).\x1b[0m", last_error);
-        draw_line(35, "Falta la carpeta atmosphere?");
-    }
-    draw_line(39, "A  %s la transmision", running ? "Apagar" : "Encender");
-    if (running)
-        draw_line(41, "Y  Cambiar el codigo");
-    draw_line(43, "+  Salir");
-    consoleUpdate(NULL);
 }
 
 int main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;
-    consoleInit(NULL);
+    bool graphical = init_screen();
+    if (!graphical) consoleInit(NULL);
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
     padInitializeDefault(&pad);
@@ -140,13 +120,16 @@ int main(int argc, char *argv[]) {
         if ((down & HidNpadButton_Y) && module_running())
             last_error = change_code();
         if (frame % 60 == 0 || down)
-            draw(module_running(), last_error);
+            draw(graphical, module_running(), last_error);
         svcSleepThread(16000000);
     }
 
     pmshellExit();
     pmdmntExit();
     nifmExit();
-    consoleExit(NULL);
+    if (graphical) {
+        framebufferClose(&fb);
+        plExit();
+    } else consoleExit(NULL);
     return 0;
 }
