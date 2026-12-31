@@ -1,4 +1,5 @@
 import AppKit
+import CProtocol
 import LiteCastCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
@@ -106,7 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         case .packet(.ping), .packet(.full):
             break
         case .packet(.failure(_, let code)):
-            setProblem(String(format: "La consola no pudo capturar (error 0x%X)", code))
+            setProblem(code == LC_TAKEN ? "Otra app captura la pantalla de la consola. Si usas Remote Play, apágalo."
+                       : String(format: "La consola no pudo capturar (error 0x%X)", code))
         }
     }
 

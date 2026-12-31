@@ -302,6 +302,8 @@ LinkEvent link_poll(void) {
         return LINK_RUN_SOUND;
     if (!strcmp(line, "L"))
         return LINK_RUN_DELAY;
+    if (!strcmp(line, "C"))
+        return LINK_RUN_SESSIONS;
     drop();
     return LINK_CHANGED;
 }

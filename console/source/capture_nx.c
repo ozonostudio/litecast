@@ -66,6 +66,22 @@ static atomic_uint g_gap_us;    // El mayor hueco entre dos imágenes desde la �
 static u64 g_last_at_us;
 static bool g_lost;             // El chip no contestó nunca. Ya no se toca nada hasta reiniciar.
 
+// En el servicio de captura solo cabe un programa además de la consola. Se coge cuando alguien mira y no se suelta hasta que
+// se va el último: en una consola real, al soltarlo entre dos intentos se lo quedó otro (Remote Play) y no lo devolvió.
+static bool g_service;
+
+static Result take_service(void) {
+    static bool told;
+    if (g_service)
+        return 0;
+    const Result rc = capsscInitialize();
+    g_service = R_SUCCEEDED(rc);
+    if (R_FAILED(rc) != told)
+        plat_log(told ? "servicio de captura: ya esta libre" : "servicio de captura: lo ocupa otro programa (0x%x)", rc);
+    told = R_FAILED(rc);
+    return rc;
+}
+
 static u32 since_us(u64 start) {
     return (u32)(armTicksToNs(armGetSystemTick() - start) / 1000);
 }
@@ -238,6 +254,13 @@ void own_video_close(void) {
     memset(&g_screen, 0, sizeof(g_screen));
 }
 
+void own_video_idle(void) {
+    own_video_close();
+    if (g_service)
+        capsscExit();
+    g_service = false;
+}
+
 void own_video_request_key(void) {
     atomic_store(&g_key_wanted, true);
 }
@@ -353,18 +376,16 @@ static Result still_unready(void) {
     if (g_own.open || !atomic_load(&g_unready))
         return 0;
     u32 us;
-    Result rc = capsscInitialize();
-    if (R_SUCCEEDED(rc)) {
-        rc = capture_screen(&us);
-        capsscExit();
-    }
-    return rc;
+    return capture_screen(&us);
 }
 
 static Result first_or_next(u32 *at) {
+    Result rc = take_service();
+    if (R_FAILED(rc))
+        return rc;
     if (R_FAILED(still_unready()) && atomic_load(&g_unready))
         return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
-    Result rc = g_own.open ? 0 : open_all();
+    rc = g_own.open ? 0 : open_all();
     if (R_SUCCEEDED(rc))
         rc = next_frame(at);
     if (R_SUCCEEDED(rc))

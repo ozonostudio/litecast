@@ -16,6 +16,8 @@
 
 #define RETRY_MS     300   // Al despertar la consola, la pantalla tarda un par de segundos en dejarse capturar. Se dobla cada vez
 #define RETRY_MAX_MS 5000
+#define TAKEN_MS     1000  // Mientras otro programa ocupa la captura
+#define SERVICE_FULL MAKERESULT(21, 3)  // sm: en ese servicio no cabe nadie más
 #define SETTLE_MS    3000  // Sin tocar el chip de vídeo al abrir o cerrar un juego
 
 #define POWER_MS     250   // Cada cuánto se pregunta si la consola duerme
@@ -241,6 +243,11 @@ uint32_t plat_capture_read(LcStream stream, void *buf, size_t max, size_t *size,
         *wait_ms = 0;
         return 0;
     }
+    if (stream == LcStreamVideo && rc == SERVICE_FULL) {
+        *wait_ms = 0;
+        plat_sleep_ms(TAKEN_MS);
+        return LC_TAKEN;
+    }
     if (stream == LcStreamVideo && own_video_unready()) {
         plat_sleep_ms(RETRY_MS);
         return rc;
@@ -253,7 +260,7 @@ uint32_t plat_capture_read(LcStream stream, void *buf, size_t max, size_t *size,
 void plat_capture_idle(LcStream stream) {
     static u32 watched_ms;
     if (stream == LcStreamVideo) {
-        own_video_close();
+        own_video_idle();
         if (plat_now_ms() - watched_ms > 1000) {
             watch_app(false);
             watched_ms = plat_now_ms();
@@ -312,7 +319,7 @@ uint32_t plat_screen_read(void *buf, size_t max, size_t *size) {
     if (!g_screen_open) {
         Result rc = capsscInitialize();
         if (R_FAILED(rc))
-            return rc;
+            return rc == SERVICE_FULL ? LC_TAKEN : rc;
         g_screen_open = true;
     }
     if (!own_video_pause())

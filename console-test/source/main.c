@@ -17,7 +17,7 @@
 #include "screen_hw.h"
 #include "sound_hw.h"
 
-#define VERSION     "0.17"
+#define VERSION     "0.19"
 #define FOLDER      "sdmc:/config/litecast/prueba/"
 #define COUNT(list) (sizeof(list) / sizeof(*(list)))
 
@@ -596,26 +596,12 @@ static bool try_way(const char *name, u32 stack, u64 wait_ns) {
     return R_SUCCEEDED(rc);
 }
 
-static Result send_number(u32 command, u64 number) {
-    return serviceDispatchIn(capsscGetServiceSession(), command, number);
-}
-
-// Si la consola no entrega la pantalla, prueba maneras de recuperarla sin reiniciar y anota cuál vale.
+// Dice si la consola entrega la pantalla. Solo pregunta: la orden 3 (indicarle la memoria) atasca la captura hasta reiniciar.
 static void test_stuck(void) {
     if (R_FAILED(capsscInitialize()))
         return;
     note("captura de la pantalla");
-    bool works = try_way("normal", ViLayerStack_Default, CAPTURE_NS);
-    static const struct { u32 command; u64 number; } orders[] = { { 3, 2 }, { 3, 0 }, { 3, 2 }, { 3, 1 }, { 3, 2 }, { 3, 3 }, { 3, 2 } };
-    for (u32 i = 0; i < COUNT(orders) && !works; i++) {
-        char name[48];
-        capsscExit();
-        if (R_FAILED(capsscInitialize()))
-            return;
-        const Result rc = send_number(orders[i].command, orders[i].number);
-        snprintf(name, sizeof(name), "tras la orden %u con %lu (0x%x)", orders[i].command, orders[i].number, rc);
-        works = try_way(name, ViLayerStack_Default, CAPTURE_NS);
-    }
+    const bool works = try_way("normal", ViLayerStack_Default, CAPTURE_NS);
     u8 *jpeg = works ? NULL : malloc(0x80000);
     if (jpeg) {
         u64 size = 0;
@@ -623,10 +609,91 @@ static void test_stuck(void) {
         const Result rc = capsscCaptureJpegScreenShot(&size, jpeg, 0x80000, ViLayerStack_Default, 1000000000);
         note("  foto: 0x%x en %u ms, %lu KB", rc, since_us(start) / 1000, size >> 10);
         free(jpeg);
-        works = try_way("tras la foto", ViLayerStack_Default, CAPTURE_NS);
     }
     result("Captura: %s", works ? "funciona" : "sigue atascada");
     capsscExit();
+}
+
+// Cuántos programas más caben en el servicio de captura. Se sueltan enseguida: la consola también lo usa.
+static u32 free_places(Result *stopped) {
+    enum { MOST = 12 };
+    Service places[MOST];
+    u32 got = 0;
+    *stopped = 0;
+    while (got < MOST && R_SUCCEEDED(*stopped = smGetService(&places[got], "caps:sc")))
+        got++;
+    for (u32 i = 0; i < got; i++)
+        serviceClose(&places[i]);
+    return got;
+}
+
+static void show_places(const char *when) {
+    const u64 start = armGetSystemTick();
+    Result rc;
+    const u32 got = free_places(&rc);
+    result("Sitios libres %s: %u (0x%x) en %u ms", when, got, rc, since_us(start) / 1000);
+}
+
+// Los módulos que están en marcha ahora y la versión de cada overlay: alguno puede tener ocupado el servicio.
+static void show_programs(void) {
+    DIR *dir = opendir("sdmc:/atmosphere/contents");
+    for (struct dirent *entry; dir && (entry = readdir(dir));) {
+        char *end;
+        u64 pid = 0;
+        const u64 id = strtoull(entry->d_name, &end, 16);
+        if (!*end && end - entry->d_name == 16 && R_SUCCEEDED(pmdmntGetProcessId(&pid, id)))
+            note("  modulo en marcha: %s", entry->d_name);
+    }
+    if (dir)
+        closedir(dir);
+    dir = opendir("sdmc:/switch/.overlays");
+    for (struct dirent *entry; dir && (entry = readdir(dir));) {
+        char path[320];
+        snprintf(path, sizeof(path), "sdmc:/switch/.overlays/%s", entry->d_name);
+        FILE *file = strstr(entry->d_name, ".ovl") ? fopen(path, "rb") : NULL;
+        if (!file)
+            continue;
+        static NacpStruct nacp;
+        u32 size = 0;
+        NroAssetHeader assets;
+        const bool found = !fseek(file, 0x18, SEEK_SET) && fread(&size, 4, 1, file) && !fseek(file, size, SEEK_SET) &&
+                           fread(&assets, sizeof(assets), 1, file) && assets.magic == NROASSETHEADER_MAGIC &&
+                           !fseek(file, (long)(size + assets.nacp.offset), SEEK_SET) && fread(&nacp, sizeof(nacp), 1, file);
+        fclose(file);
+        note("  overlay: %s %.15s", entry->d_name, found ? nacp.display_version : "?");
+    }
+    if (dir)
+        closedir(dir);
+}
+
+// ¿Quién ocupa el servicio de captura? Se cuenta con LiteCast en marcha y parado, y luego se le ocupa 15 s al volver a encenderlo.
+static void test_sessions(void) {
+    const u64 module = 0x00FF00004C434153ull;
+    u64 pid = 0;
+    note("LiteCast: %s", R_SUCCEEDED(pmdmntGetProcessId(&pid, module)) ? "en marcha" : "parado");
+    show_programs();
+    show_places("al empezar");
+    svcSleepThread(500000000);
+    show_places("medio segundo despues");
+    test_stuck();
+    if (R_FAILED(pmshellInitialize()))
+        return;
+    pmshellTerminateProgram(module);
+    for (int i = 0; i < 50 && R_SUCCEEDED(pmdmntGetProcessId(&pid, module)); i++)
+        svcSleepThread(100000000);
+    note("LiteCast: %s", R_SUCCEEDED(pmdmntGetProcessId(&pid, module)) ? "no se para" : "parado");
+    show_places("con LiteCast parado");
+    test_stuck();
+    // Como si otra app lo tuviera cogido cuando LiteCast arranca, y lo soltara un rato después.
+    const bool held = R_SUCCEEDED(capsscInitialize());
+    const NcmProgramLocation location = { .program_id = module, .storageID = NcmStorageId_None };
+    const Result rc = pmshellLaunchProgram(0, &location, &pid);
+    pmshellExit();
+    result("LiteCast otra vez en marcha: 0x%x; sitio ocupado: %s", rc, held ? "si" : "no");
+    svcSleepThread(15000000000ull);
+    if (held)
+        capsscExit();
+    result("Sitio libre otra vez");
 }
 
 static void test_capture(void) {
@@ -825,7 +892,9 @@ static void run(LinkEvent what) {
     note("LiteCast Prueba " VERSION "%s", link_connected() ? ", con el Mac" : "");
     collect_reports();
     test_system();
-    if (what == LINK_RUN_DELAY) {
+    if (what == LINK_RUN_SESSIONS) {
+        test_sessions();
+    } else if (what == LINK_RUN_DELAY) {
         test_delay();
     } else {
         test_sound();
@@ -881,7 +950,7 @@ int main(int argc, char *argv[]) {
         const u64 down = padGetButtonsDown(&pad);
         if (down & HidNpadButton_Plus)
             break;
-        if (event == LINK_RUN || event == LINK_RUN_SOUND || event == LINK_RUN_DELAY || (down & HidNpadButton_A)) {
+        if (event == LINK_RUN || event == LINK_RUN_SOUND || event == LINK_RUN_DELAY || event == LINK_RUN_SESSIONS || (down & HidNpadButton_A)) {
             consoleExit(NULL);
             run(event);
             consoleInit(NULL);

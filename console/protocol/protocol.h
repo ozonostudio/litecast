@@ -57,6 +57,7 @@ enum {
 };
 
 #define LC_ASLEEP 0xFFFFFFFFu     // En LcError.code: la consola duerme y no hay imagen hasta que despierte. Uno por segundo.
+#define LC_TAKEN  0xFFFFFFFEu     // Otro programa de la consola tiene ocupada la captura de la pantalla. Se repite igual.
 
 #define LC_INPUT_TIMEOUT_MS 1000    // Sin noticias del jugador se sueltan todos sus botones.
 #define LC_BUTTONS_MASK     0xFFFFu // A B X Y, sticks, L R ZL ZR, + -, cruceta. HOME y captura quedan fuera.

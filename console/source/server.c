@@ -605,7 +605,7 @@ static void capture_loop(LcStream stream, uint8_t *buf, size_t max, void (*deliv
             }
         }
         failing = rc;
-        if (now - reported_ms >= 1000 && (rc == LC_ASLEEP || !g_queue.screen)) {
+        if (now - reported_ms >= 1000 && (rc == LC_ASLEEP || rc == LC_TAKEN || !g_queue.screen)) {
             reported_ms = now;
             broadcast_error(kind, rc);
         }

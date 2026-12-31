@@ -85,6 +85,8 @@ pueden conectarse a la vez como jugadores 2, 3 y 4. Vale cualquiera que esté vi
 Bluetooth o cable) o, en móviles y tabletas, con los botones que aparecen en pantalla. Necesita firmware 7.0.0 o posterior.
 
 1. Cierra el juego en la consola. Si usas PhantomCtrl, SysDVR u OQB Remote Play, apágalos.
+   Remote Play se enciende solo y ocupa la captura de la pantalla, así que LiteCast se queda sin imagen: quítalo (en OQB Updater,
+   **Juego remoto → Quitar**) y reinicia la consola.
 2. En cada móvil, escanea el QR de la app LiteCast y pulsa **Jugar**. Si entraste con la IP, te pedirá el
    código de 8 números la primera vez; después lo recuerda.
 3. Cada uno verá qué jugador es. Cuando estéis todos, abre el juego y elige cuántos jugáis.

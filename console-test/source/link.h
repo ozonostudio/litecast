@@ -5,7 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-typedef enum { LINK_NOTHING, LINK_CHANGED, LINK_RUN, LINK_RUN_SOUND, LINK_RUN_DELAY, LINK_RELOAD } LinkEvent;
+typedef enum { LINK_NOTHING, LINK_CHANGED, LINK_RUN, LINK_RUN_SOUND, LINK_RUN_DELAY, LINK_RUN_SESSIONS, LINK_RELOAD } LinkEvent;
 
 bool link_start(void);
 void link_stop(void);

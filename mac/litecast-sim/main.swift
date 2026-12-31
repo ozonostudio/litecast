@@ -22,7 +22,9 @@ func argument(_ name: String) -> Int? {
 
 let fps = argument("--fps") ?? 30
 let asleepFrom = argument("--asleep-from")  // Duerme cuatro segundos
+let takenFor = argument("--taken-for") ?? 0  // Los primeros segundos, otro programa ocupa la captura
 let launched = nowMicros()
+var taken: Bool { nowMicros() - launched < UInt64(takenFor) * 1_000_000 }
 
 func nowMicros() -> UInt64 { DispatchTime.now().uptimeNanoseconds / 1000 }
 
@@ -58,6 +60,7 @@ var videoConfig = Data()
 public func simCaptureRead(_ stream: LcStream, _ buf: UnsafeMutableRawPointer, _ max: Int,
                            _ size: UnsafeMutablePointer<Int>, _ ts: UnsafeMutablePointer<UInt64>) -> UInt32 {
     let (data, stamp) = (stream == LcStreamVideo ? videoQueue : audioQueue).pop()
+    if stream == LcStreamVideo, taken { return LC_TAKEN }
     if data.isEmpty { return LC_ASLEEP }
     guard data.count <= max else { return 0xCD4 }  // El mismo error que da la consola.
     data.copyBytes(to: buf.assumingMemoryBound(to: UInt8.self), count: data.count)
@@ -80,6 +83,7 @@ public func simVideoConfig(_ buf: UnsafeMutableRawPointer, _ max: Int) -> Int {
 
 @_cdecl("plat_screen_read")
 public func simScreenRead(_ buf: UnsafeMutableRawPointer, _ max: Int, _ size: UnsafeMutablePointer<Int>) -> UInt32 {
+    if taken { return LC_TAKEN }
     if CommandLine.arguments.contains("--screen-error") { return 0x2A2 }
     let began = nowMicros()
     screenCount += 1

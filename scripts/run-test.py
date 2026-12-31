@@ -5,6 +5,7 @@ Uso: run-test.py IP CLAVE [opción]
   --sin-enviar   repite la prueba con la versión que ya está abierta
   --sonido       con cualquiera de las dos anteriores: solo la prueba de sonido
   --retraso      igual, pero solo la cuadrícula para medir el retraso
+  --sesiones     igual, pero solo cuenta quién ocupa el servicio de captura; apaga y enciende LiteCast una vez
   --instalar     instala el LiteCast de dist/sd en la microSD y lo vuelve a encender
   --registro     trae el registro de LiteCast"""
 import hashlib
@@ -90,8 +91,8 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     options = {a for a in sys.argv[1:] if a.startswith("--")}
     if (len(args) != 2 or not re.fullmatch(r"[0-9.]{7,15}", args[0]) or not re.fullmatch(r"\d{6}", args[1])
-            or options - {"--sin-enviar", "--sonido", "--retraso", "--instalar", "--registro"}
-            or len(options - {"--sonido", "--retraso"}) > 1):
+            or options - {"--sin-enviar", "--sonido", "--retraso", "--sesiones", "--instalar", "--registro"}
+            or len(options - {"--sonido", "--retraso", "--sesiones"}) > 1):
         sys.exit(__doc__)
     complete = False
     try:
@@ -115,7 +116,7 @@ def main():
                 print(f"Instalado: {path}", flush=True)
             return
         connection, stream = connect(*args, 10)
-        if not options - {"--sonido", "--retraso"}:
+        if not options - {"--sonido", "--retraso", "--sesiones"}:
             send_file(connection, stream, NRO, "prueba")
             connection.close()
             print("Versión nueva enviada; la consola la está abriendo.", flush=True)
@@ -124,7 +125,8 @@ def main():
         folder = ROOT / "dist/prueba/resultados" / time.strftime("wifi-%m%d-%H%M%S")
         folder.mkdir(parents=True)
         connection.sendall(b"G\n" if "--registro" in options else b"S\n" if "--sonido" in options
-                           else b"L\n" if "--retraso" in options else b"R\n")
+                           else b"L\n" if "--retraso" in options
+                           else b"C\n" if "--sesiones" in options else b"R\n")
         complete = receive(connection, stream, folder)
     except Refused as error:
         sys.exit(f"No se pudo: {error}")

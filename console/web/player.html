@@ -710,7 +710,7 @@ body[data-joining] > :not(#join):not(video):not(canvas) { visibility: hidden; }
   // ---------- Conexión ----------
 
   var socket, retry, lastMessage = 0, connected = false, stopped = false;
-  var ASLEEP = 0xFFFFFFFF, asleepAt = 0;  // La consola lo repite cada segundo mientras duerme.
+  var TAKEN = 0xFFFFFFFE, ASLEEP = 0xFFFFFFFF, asleepAt = 0;  // La consola lo repite cada segundo mientras duerme.
   var problem = 'Conectando…', frames = 0, bytes = 0, showStats = false;
 
   function connect() {
@@ -788,7 +788,8 @@ body[data-joining] > :not(#join):not(video):not(canvas) { visibility: hidden; }
       onConfig(new Uint8Array(data, HEADER));
     } else if (type === ERROR) {
       var code = view.getUint32(HEADER + 4, true);
-      problem = code === ASLEEP ? 'La consola está dormida.' : 'Sin imagen. Abre un juego (0x' + code.toString(16) + ')';
+      problem = code === ASLEEP ? 'La consola está dormida.'
+        : code === TAKEN ? 'Otra app captura la pantalla de la consola. Si usas Remote Play, apágalo.' : 'Sin imagen. Abre un juego (0x' + code.toString(16) + ')';
       if (code === ASLEEP) {  // No es una parada ni culpa del wifi.
         asleepAt = performance.now();
         arrivedAt = shownAt = worstPause = worstGap = 0;

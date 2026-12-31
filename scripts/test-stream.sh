@@ -52,6 +52,13 @@ asleep() {
     n=$(num "$OUT/asleep" decodificados); check "dormida no manda imagen y al despertar vuelve ($n fotogramas)" $((n >= 180 && n <= 270))
     check "sin imágenes rotas y en la misma conexión" $(( $(num "$OUT/asleep" errores) == 0 && $(num "$OUT/asleep" conexiones) == 1 ))
 }
+taken() {
+    sim 9119 --taken-for 4 > "$OUT/taken.log"
+    probe 9 9119 > "$OUT/taken"
+    kill $SIM
+    grep -q "error de captura 1: 0xfffffffe" "$OUT/taken"; check "si otro programa ocupa la captura se avisa a quien mira" $((! $?))
+    n=$(num "$OUT/taken" decodificados); check "y al quedar libre llega la imagen en la misma conexión ($n fotogramas)" $((n >= 90 && $(num "$OUT/taken" conexiones) == 1))
+}
 glitches() {
     sim 9116 --no-game 600 --screen-glitch > "$OUT/glitches.log"
     probe 6 9116 > "$OUT/glitches"
@@ -134,7 +141,7 @@ fast() {
 }
 
 # Las que miden tiempos van aparte: con todas a la vez, el Mac no da abasto y fallan sin que haya nada mal.
-for group in "basic no_game home asleep glitches no_screen several hostile restart player" "slow slow60 slow_home fast"; do
+for group in "basic no_game home asleep taken glitches no_screen several hostile restart player" "slow slow60 slow_home fast"; do
     PIDS=()
     for t in $group; do $t > "$OUT/$t.result" 2>"$OUT/$t.err" & PIDS+=($!); done
     wait "${PIDS[@]}"
