@@ -1,6 +1,5 @@
-// App de LiteCast para el menú homebrew: muestra el QR para el móvil y el código para la TV,
-// el código para jugar desde el móvil,
-// y permite encender o apagar el módulo sin reiniciar la consola.
+// App de LiteCast para el menú homebrew: muestra el código y su QR, permite cambiarlo,
+// y enciende o apaga el módulo sin reiniciar la consola.
 #include <stdarg.h>
 #include <stdio.h>
 #include <arpa/inet.h>
@@ -12,6 +11,7 @@
 
 #define PROGRAM_ID  0x00FF00004C434153ULL
 #define STATUS_PATH "sdmc:/config/litecast/status.ini"
+#define KEY_PATH    "sdmc:/config/litecast/clave.bin"
 
 static bool module_running(void) {
     u64 pid = 0;
@@ -26,16 +26,28 @@ static Result toggle_module(void) {
     return pmshellLaunchProgram(0, &location, &pid);
 }
 
-// El código lo inventa el módulo cada vez que arranca. Devuelve -1 si todavía no lo ha escrito.
-static int read_player_code(void) {
-    int code = -1;
+// El módulo inventa otra clave al arrancar si no encuentra la suya, y con ella cambia el código.
+static Result change_code(void) {
+    Result rc = 0;
+    if (module_running())
+        rc = pmshellTerminateProgram(PROGRAM_ID);
+    remove(STATUS_PATH);
+    remove(KEY_PATH);
+    svcSleepThread(500000000);
+    return R_SUCCEEDED(rc) ? toggle_module() : rc;
+}
+
+// El código lo calcula el módulo. Devuelve false si todavía no lo ha escrito.
+static bool read_code(char text[10]) {
+    unsigned a, b;
     FILE *file = fopen(STATUS_PATH, "r");
-    if (file) {
-        if (fscanf(file, "[litecast]\ncodigo=%4d", &code) != 1)
-            code = -1;
-        fclose(file);
-    }
-    return code;
+    if (!file)
+        return false;
+    const bool found = fscanf(file, "[litecast]\ncodigo=%4u %4u", &a, &b) == 2;
+    fclose(file);
+    if (found)
+        connect_code_text(a * 10000 + b, text);
+    return found;
 }
 
 // Texto a la izquierda y QR a la derecha; la pantalla tiene 80x45 caracteres cuadrados.
@@ -73,55 +85,36 @@ static void draw(bool running, Result last_error) {
     consoleClear();
     draw_line(4, "\x1b[1mLITECAST\x1b[0m");
     if (!online) {
-        draw_line(7, "\x1b[33mLa consola no tiene conexion.\x1b[0m");
-        draw_line(8, "Conectala al wifi de casa.");
+        draw_line(7, "\x1b[33mSin wifi.\x1b[0m Conecta la consola.");
     } else if (running) {
         const char *address = inet_ntoa((struct in_addr){ .s_addr = ip });
-        char url[QR_MAX_TEXT + 1];
-        int code = read_player_code();
-        int len = snprintf(url, sizeof(url), "http://%s:%d", address, LC_PORT);
-        if (code >= 0)
-            snprintf(url + len, sizeof(url) - len, "/#%04d", code);
-        draw_qr(url);
-        draw_line(7, "\x1b[1mMOVIL O TABLET\x1b[0m");
-        draw_line(9, "Conectalo al mismo wifi que la consola");
-        draw_line(10, "y escanea el codigo con la camara.");
-        draw_line(12, "\x1b[1mTV U ORDENADOR\x1b[0m");
-        const u32 connect = connect_code(ntohl(ip));
-        if (connect != NO_CONNECT_CODE) {
-            char text[10];
-            connect_code_text(connect, text);
-            draw_line(14, "En el mismo wifi, abre el navegador en");
-            draw_line(15, "\x1b[32m" CONNECT_PAGE "\x1b[0m");
-            draw_line(16, "y escribe este codigo:");
-            draw_line(18, "   \x1b[1;32m%s\x1b[0m", text);
-            draw_line(20, "O escribe solo: \x1b[32m%s\x1b[0m", address);
+        char url[QR_MAX_TEXT + 1], code[10];
+        if (read_code(code)) {
+            snprintf(url, sizeof(url), "http://%s:%d/#%.4s%s", address, LC_PORT, code, code + 5);
+            draw_qr(url);
+            draw_line(8, "\x1b[1mTU CODIGO\x1b[0m");
+            draw_line(10, "   \x1b[1;32m%s\x1b[0m", code);
         } else {
-            draw_line(14, "En el mismo wifi, abre el navegador y");
-            draw_line(15, "escribe solo esto:");
-            draw_line(17, "   \x1b[1;32m%s\x1b[0m", address);
+            draw_line(8, "Preparando el codigo...");
         }
-        draw_line(21, "Si no abre: \x1b[32m%s:%d\x1b[0m", address, LC_PORT);
-        if (code >= 0) {
-            draw_line(23, "\x1b[1mJUGADOR 2\x1b[0m");
-            draw_line(25, "Pulsa Jugar en el movil antes de abrir");
-            draw_line(26, "el juego. Codigo: \x1b[1;32m%04d\x1b[0m", code);
-        }
-        draw_line(29, "Luego ve al menu HOME y abre el juego.");
+        draw_line(14, "\x1b[1mMOVIL\x1b[0m");
+        draw_line(16, "Escanea el QR");
+        draw_line(19, "\x1b[1mTV U ORDENADOR\x1b[0m");
+        draw_line(21, "\x1b[32m" CONNECT_PAGE "\x1b[0m");
+        draw_line(23, "Si no abre: \x1b[32m%s:%d\x1b[0m", address, LC_PORT);
+        draw_line(27, "Usa el mismo wifi que la consola.");
     } else {
-        draw_line(7, "Enciende la transmision para ver como");
-        draw_line(8, "conectar la TV, el movil o el ordenador.");
+        draw_line(7, "Enciendela para ver como conectarte.");
     }
     draw_line(32, "Transmision: %s", running ? "\x1b[32mencendida\x1b[0m" : "\x1b[31mapagada\x1b[0m");
     if (R_FAILED(last_error)) {
-        draw_line(34, "\x1b[31mNo se pudo cambiar (error 0x%x).\x1b[0m", last_error);
-        draw_line(35, "Copiaste la carpeta atmosphere?");
-    } else if (running) {
-        draw_line(34, "Al arrancar la consola tarda unos 15");
-        draw_line(35, "segundos en responder.");
+        draw_line(34, "\x1b[31mNo se pudo cambiar (0x%x).\x1b[0m", last_error);
+        draw_line(35, "Falta la carpeta atmosphere?");
     }
     draw_line(39, "A  %s la transmision", running ? "Apagar" : "Encender");
-    draw_line(41, "+  Salir");
+    if (running)
+        draw_line(41, "Y  Cambiar el codigo");
+    draw_line(43, "+  Salir");
     consoleUpdate(NULL);
 }
 
@@ -144,6 +137,8 @@ int main(int argc, char *argv[]) {
             break;
         if (down & HidNpadButton_A)
             last_error = toggle_module();
+        if ((down & HidNpadButton_Y) && module_running())
+            last_error = change_code();
         if (frame % 60 == 0 || down)
             draw(module_running(), last_error);
         svcSleepThread(16000000);

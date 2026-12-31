@@ -11,12 +11,14 @@
 #pragma GCC diagnostic pop
 #include "third_party/vic40.h"
 
-#define SLICE_OFFSET 0x200
-#define MD_OFFSET    0x280
-#define ME_OFFSET    0x300
-#define QUANT_OFFSET 0x400
-#define WP_OFFSET    0x500
+#define SLICE_OFFSET 0x300
+#define MD_OFFSET    0x400
+#define QUANT_OFFSET 0x500
+#define ME_OFFSET    0x600
+#define STAT_OFFSET  0x80
 #define NO_REF       (-2)
+#define BITRATE      20000000
+#define TIMER_TICKS  100000000  // Bastante más de lo que tarda un fotograma, y menos que la espera de hw_run()
 
 _Static_assert(sizeof(nvenc_h264_drv_pic_setup_s) == 512, "pic_setup");
 _Static_assert(sizeof(nvenc_h264_slice_control_s) == 128, "slice_control");
@@ -27,31 +29,59 @@ _Static_assert(sizeof(nvenc_pic_stat_s) == 128, "pic_stat");
 _Static_assert(sizeof(ConfigStruct) == 1552, "vic");
 _Static_assert(sizeof(ConfigStruct) <= VIC_CONFIG_SIZE, "vic");
 
-bool enc_is_setup(uint32_t magic) {
-    return magic >> 8 == NV_NVENC_DRV_MAGIC_VALUE >> 8;
-}
-
-static void surface(nvenc_h264_surface_cfg_s *s, uint32_t luma_size) {
+static void surface(nvenc_h264_surface_cfg_s *s) {
     s->frame_width_minus1 = ENC_W - 1;
     s->frame_height_minus1 = ENC_H - 1;
     s->sfc_pitch = ENC_W;
     s->sfc_pitch_chroma = ENC_W;
-    s->chroma_top_frm_offset = luma_size >> 8;
-    s->chroma_bot_offset = luma_size >> 8;
 }
 
-void enc_setup(void *out, const EncVariant *variant, const EncFrame *frame) {
+// Lo que cambia de un fotograma a otro
+static void picture(nvenc_h264_drv_pic_setup_s *cfg, const EncFrame *frame) {
+    nvenc_h264_pic_control_s *pic = &cfg->pic_control;
+    memset(pic->l0, NO_REF, sizeof(pic->l0));
+    memset(pic->l1, NO_REF, sizeof(pic->l1));
+    memset(pic->temp_dist_l0, -1, sizeof(pic->temp_dist_l0));
+    memset(pic->temp_dist_l1, -1, sizeof(pic->temp_dist_l1));
+    memset(pic->dist_scale_factor, -1, sizeof(pic->dist_scale_factor));
+    for (int i = 0; i < 8; i++)
+        pic->dist_scale_factor[i][0] = 256;
+    if (!frame->idr) {
+        pic->l0[0] = 0;
+        pic->temp_dist_l0[0] = 1;
+    }
+    pic->frame_num = frame->index & 0xFF;
+    pic->pic_order_cnt_lsb = (uint16_t)(frame->index * 2);
+    pic->idr_pic_id = frame->idr_id & 1;
+    pic->pic_type = frame->idr ? 3 : 0;
+    pic->hist_buf_size = ENC_HISTORY_SIZE;
+    pic->bitstream_buf_size = frame->bitstream_size;
+    pic->bitstream_start_pos = 0;
+    pic->slice_stat_offset = STAT_OFFSET;
+    pic->mpec_stat_offset = ENC_STATUS_SIZE;
+    for (int i = 0; i < 3; i++)
+        cfg->rate_control.QP[i] = (uint8_t)frame->qp;
+    cfg->gpTimer_timeout_val = TIMER_TICKS;
+
+    nvenc_h264_slice_control_s *slice = (void *)((uint8_t *)cfg + pic->slice_control_offset);
+    slice->qp_avr = frame->qp;
+}
+
+// Los valores que la documentación no concreta son los que se vieron funcionando en este mismo chip: 0.2 de la prueba
+// leyó los de la grabadora de la consola.
+void enc_setup(void *out, const EncFrame *frame) {
     uint8_t *base = out;
     memset(base, 0, ENC_SETUP_SIZE);
     nvenc_h264_drv_pic_setup_s *cfg = out;
     cfg->magic = NV_NVENC_DRV_MAGIC_VALUE;
 
-    surface(&cfg->refpic_cfg, ENC_REF_LUMA);
+    // En las referencias el color va detrás del brillo; el de la entrada se indica con su propia dirección.
+    surface(&cfg->refpic_cfg);
+    cfg->refpic_cfg.chroma_top_frm_offset = ENC_REF_LUMA >> 8;
     cfg->refpic_cfg.tiled_16x16 = 1;
     cfg->outputpic_cfg = cfg->refpic_cfg;
-    surface(&cfg->input_cfg, variant->pitch ? ENC_REF_LUMA : ENC_LUMA_SIZE);
-    cfg->input_cfg.block_height = variant->block_height;
-    cfg->input_cfg.input_bl_mode = variant->bl_mode;
+    surface(&cfg->input_cfg);
+    cfg->input_cfg.block_height = ENC_BLOCK_GOBS;
 
     // Estos valores tienen que coincidir con los de enc_headers().
     cfg->sps_data.profile_idc = 100;
@@ -59,83 +89,89 @@ void enc_setup(void *out, const EncVariant *variant, const EncFrame *frame) {
     cfg->sps_data.chroma_format_idc = 1;
     cfg->sps_data.pic_order_cnt_type = 2;
     cfg->sps_data.log2_max_frame_num_minus4 = 4;
+    cfg->sps_data.log2_max_pic_order_cnt_lsb_minus4 = 4;
     cfg->sps_data.frame_mbs_only = 1;
     cfg->pps_data.entropy_coding_mode_flag = 1;
     cfg->pps_data.deblocking_filter_control_present_flag = 1;
     cfg->pps_data.transform_8x8_mode_flag = 1;
 
     nvenc_h264_rc_s *rc = &cfg->rate_control;
-    for (int i = 0; i < 3; i++) {
-        rc->QP[i] = (uint8_t)frame->qp;
-        rc->maxQP[i] = 51;
-        rc->rhopbi[i] = 256;
-    }
+    rc->hrd_type = 1;
+    memset(rc->maxQP, 51, sizeof(rc->maxQP));
     rc->maxQPD = 6;
     rc->baseQPD = 3;
-    rc->framerate = 60;
-    rc->gop_length = 0xFFFFFFFF;
+    rc->framerate = 60 << 8;
+    rc->buffersize = BITRATE;
+    rc->vcl_cpb_size = BITRATE;
+    rc->vcl_bitrate = BITRATE;
+    rc->gop_length = 60;
+    rc->Np = 59;
+    rc->R = (int)(BITRATE * 256ll / 60 / (ENC_W * ENC_H));  // Bits por píxel
+    rc->Bmin = rc->R * 12;
+    rc->iSizeRatioX = 2;
+    rc->iSizeRatioY = 1;
 
     nvenc_h264_pic_control_s *pic = &cfg->pic_control;
-    memset(pic->l0, NO_REF, sizeof(pic->l0));
-    memset(pic->l1, NO_REF, sizeof(pic->l1));
-    if (!frame->idr) {
-        pic->l0[0] = 0;
-        pic->temp_dist_l0[0] = 2;  // Con este tipo de orden, cada fotograma cuenta dos.
-    }
-    pic->max_byte_count_before_resid_zero = frame->bitstream_size;
-    pic->frame_num = frame->index & 0xFF;
-    pic->pic_order_cnt_lsb = (uint16_t)(frame->index * 2);
-    pic->idr_pic_id = frame->idr_id & 1;
+    pic->max_slice_size = ENC_BLOCKS;  // En este chip va en bloques de 16x16: una sola parte por fotograma
     pic->slice_control_offset = SLICE_OFFSET;
     pic->me_control_offset = ME_OFFSET;
     pic->md_control_offset = MD_OFFSET;
     pic->q_control_offset = QUANT_OFFSET;
-    pic->wp_control_offset = WP_OFFSET;
-    pic->hist_buf_size = ((ENC_W + 15) / 16 + 16) * 128;
-    pic->bitstream_buf_size = frame->bitstream_size;
-    pic->pic_type = frame->idr ? 3 : 0;
     pic->ref_pic_flag = 1;
-    pic->slice_mode = 1;
-    pic->base_view = 1;
-    pic->codec = 3;
+    pic->cabac_zero_word_enable = 1;
     pic->e4byteStartCode = 1;
-    pic->slice_stat_offset = 0x80;
-    pic->mpec_stat_offset = 0x100;
 
     nvenc_h264_slice_control_s *slice = (void *)(base + SLICE_OFFSET);
-    slice->num_mb = ENC_W / 16 * (ENC_H / 16);
-    slice->qp_avr = frame->qp;
+    slice->num_mb = ENC_BLOCKS;
+    slice->qp_slice_min = 1;
     slice->qp_slice_max = 51;
 
     nvenc_h264_me_control_s *me = (void *)(base + ME_OFFSET);
     me->refinement_mode = 1;
+    me->lambda_mode = 1;
+    me->const_lambda = 4;
     me->refine_on_search_enable = 1;
-    me->mbc_mb_size = variant->mbc_mb_size;
+    me->fps_mvcost = me->sps_mvcost = me->sps_cost_func = 1;
+    me->limit_mv.mv_limit_enable = 1;
+    me->limit_mv.left_mvx_int = -2048;
+    me->limit_mv.top_mvy_int = -512;
+    me->limit_mv.right_mvx_int = 2047;
+    me->limit_mv.right_mvx_frac = 3;
+    me->limit_mv.bottom_mvy_int = 511;
+    me->limit_mv.bottom_mvy_frac = 3;
+    me->mbc_mb_size = 110;
+    me->partDecisionMadeByFPP = 1;
+    me->spatial_hint_pattern = 15;
+    me->temporal_hint_pattern = 63;
+    me->fbm_op_winner_num_p_frame = me->fbm_op_winner_num_b_frame_l0 = me->fbm_op_winner_num_b_frame_l1 = 1;
+    me->fbm_select_best_cu32_parttype_num = 3;
+    me->sps_evaluate_merge_cand_num = 5;
+    me->external_hint_order = me->coloc_hint_order = 1;
     me->hint_type0 = 0;
     me->hint_type1 = 1;
     me->hint_type2 = 2;
     me->hint_type3 = 3;
     me->hint_type4 = 4;
+    // Dónde buscar cada bloque: donde estaba y donde fueron sus vecinos.
     nvenc_h264_me_hint_cfg_s *hint = &me->predsrc;
-    hint->const_mv_enable = hint->const_mv_search = hint->const_mv_refine = hint->const_mv_explicit = 1;
+    hint->const_mv_enable = hint->const_mv_search = 1;
+    hint->const_mv_stamp_l0 = hint->const_mv_stamp_l1 = 2;
     hint->self_spatial_enable = hint->self_spatial_search = 1;
-    hint->self_spatial_refine = hint->self_spatial_explicit = 1;
-    hint->self_spatial_stamp_l0 = 1;
-    if (variant->temporal) {
-        hint->self_temporal_enable = hint->self_temporal_search = 1;
-        hint->self_temporal_refine = hint->self_temporal_explicit = 1;
-        hint->self_temporal_stamp_l0 = 1;
-    }
-    // Dos formas de buscar alrededor de cada pista: todo el cuadro de 8x8, y uno de cada dos puntos.
-    nvenc_h264_me_stamp_s *shapes[8] = { &me->shape0, &me->shape1, &me->shape2, &me->shape3,
-                                         &me->shape4, &me->shape5, &me->shape6, &me->shape7 };
-    for (int i = 0; i < 8; i++) {
-        shapes[i]->bitmask[0] = i ? 0x55AA55AA : 0xFFFFFFFF;
-        shapes[i]->bitmask[1] = i ? 0x55AA55AA : 0xFFFFFFFF;
-    }
+    hint->self_spatial_stamp_l0 = hint->self_spatial_stamp_l1 = 1;
+    // Qué puntos se miran alrededor de cada pista: un byte por fila de un cuadro de 8x8.
+    static const uint8_t shapes[5][8] = {
+        { 0, 0, 0x0C, 0x0C },
+        { 0, 0, 0x1C, 0x1C, 0x1C },
+        { 0, 0, 0x3E, 0x3E, 0x3E },
+        { 0, 0x08, 0x3E, 0x7F, 0x3E, 0x08 },
+        { 0x49, 0x2A, 0x1C, 0x7F, 0x1C, 0x2A, 0x49 },
+    };
+    nvenc_h264_me_stamp_s *stamps[5] = { &me->shape0, &me->shape1, &me->shape2, &me->shape3, &me->shape4 };
+    for (int i = 0; i < 5; i++)
+        memcpy(stamps[i]->bitmask, shapes[i], sizeof(shapes[i]));
+    me->shape0.hor_adjust = me->shape0.ver_adjust = 1;
 
     nvenc_h264_md_control_s *md = (void *)(base + MD_OFFSET);
-    md->intra_luma4x4_mode_enable = 0x1FF;
     md->intra_luma8x8_mode_enable = 0x1FF;
     md->intra_luma16x16_mode_enable = 0xF;
     md->intra_chroma_mode_enable = 0xF;
@@ -145,8 +181,14 @@ void enc_setup(void *out, const EncVariant *variant, const EncFrame *frame) {
     md->intra_nxn_bias_multiplier = 24;
     md->intra_most_prob_bias_multiplier = 4;
     md->mv_cost_enable = 1;
-    md->mv_cost_predictor_control = 1;
+    md->early_intra_mode_control = 1;
+    md->early_intra_mode_type_16x16dc = md->early_intra_mode_type_16x16h = md->early_intra_mode_type_16x16v = 1;
     md->ip_search_mode = 7;
+    md->early_termination_ip1 = 1;
+    md->priority_ipred_type_ip1 = 3;
+    md->intra_ssd_cnt_4x4 = md->intra_ssd_cnt_8x8 = md->intra_ssd_cnt_16x16 = 1;
+    md->rdo_level = 1;
+    md->tu_search_num = 2;
 
     // Redondeo habitual de H.264: un tercio en fotogramas completos y un sexto en el resto.
     nvenc_h264_quant_control_s *quant = (void *)(base + QUANT_OFFSET);
@@ -156,6 +198,8 @@ void enc_setup(void *out, const EncVariant *variant, const EncFrame *frame) {
     }
     quant->dz_4x4_CI = 682;
     quant->dz_4x4_CP = 341;
+
+    picture(cfg, frame);
 }
 
 EncStatus enc_status(const void *status) {
@@ -215,6 +259,11 @@ static void end_nal(Writer *w) {
     put(w, 1, 1);
     while (w->bits)
         put(w, 0, 1);
+}
+
+// En la consola real, `error` vale 2 en fotogramas que salieron perfectos: solo lo demás indica un fallo.
+bool enc_ok(const EncStatus *status) {
+    return (status->error == 0 || status->error == 2) && !status->ucode_error && status->bits;
 }
 
 size_t enc_headers(uint8_t *out, size_t max) {
@@ -308,16 +357,16 @@ void test_yuv(uint32_t x, uint32_t y, uint32_t t, uint8_t yuv[3]) {
     yuv[2] = (uint8_t)(128 + (112 * c[0] - 102 * c[1] - 10 * c[2] + 128) / 256);
 }
 
-void test_nv12(uint8_t *out, uint32_t t, bool pitch) {
+void test_nv12(uint8_t *out, uint32_t t) {
     uint8_t yuv[3];
-    uint8_t *chroma = out + (pitch ? ENC_REF_LUMA : ENC_LUMA_SIZE);
+    uint8_t *chroma = out + ENC_LUMA_SIZE;
     for (uint32_t y = 0; y < ENC_H; y++)
         for (uint32_t x = 0; x < ENC_W; x++) {
             test_yuv(x, y, t, yuv);
-            out[pitch ? y * ENC_W + x : bl_offset(x, y, ENC_W, ENC_BLOCK_GOBS)] = yuv[0];
+            out[bl_offset(x, y, ENC_W, ENC_BLOCK_GOBS)] = yuv[0];
             if (x % 2 || y % 2)
                 continue;
-            size_t at = pitch ? y / 2 * ENC_W + x : bl_offset(x, y / 2, ENC_W, ENC_BLOCK_GOBS);
+            size_t at = bl_offset(x, y / 2, ENC_W, ENC_BLOCK_GOBS);
             chroma[at] = yuv[1];
             chroma[at + 1] = yuv[2];
         }
@@ -338,7 +387,7 @@ int enc_match(const uint8_t *reference, uint32_t t) {
     return (int)(1000 * log10(255.0 * 255.0 * ENC_W * ENC_H / (double)error));
 }
 
-// Coeficientes con signo de 20 bits, de color RGB completo a BT.709 limitado.
+// Coeficientes con signo de 20 bits.
 static uint64_t coeff(int value) {
     return (uint64_t)(uint32_t)value & 0xFFFFF;
 }
@@ -353,7 +402,7 @@ size_t vic_setup(void *out, const VicSource *source) {
     OutputSurfaceConfig *o = &c->outputSurfaceConfig;
     o->OutPixelFormat = 67;  // NV12
     o->OutBlkKind = 1;
-    o->OutBlkHeight = 2;     // log2 de ENC_BLOCK_GOBS
+    o->OutBlkHeight = 1;     // log2 de ENC_BLOCK_GOBS
     o->OutSurfaceWidth = ENC_W - 1;
     o->OutSurfaceHeight = ENC_H - 1;
     o->OutLumaWidth = ENC_W - 1;
@@ -374,9 +423,9 @@ size_t vic_setup(void *out, const VicSource *source) {
 
     SlotSurfaceConfig *s = &c->slotStruct[0].slotSurfaceConfig;
     s->SlotPixelFormat = source->format;
-    s->SlotBlkKind = 1;
-    s->SlotBlkHeight = source->block_gobs_log2;
-    s->SlotCacheWidth = 2;
+    s->SlotBlkKind = !source->linear;
+    s->SlotBlkHeight = source->linear ? 0 : source->block_gobs_log2;
+    s->SlotCacheWidth = source->cache_width;
     s->SlotSurfaceWidth = source->width - 1;
     s->SlotSurfaceHeight = source->height - 1;
     s->SlotLumaWidth = source->pitch / 4 - 1;
@@ -384,26 +433,26 @@ size_t vic_setup(void *out, const VicSource *source) {
     s->SlotChromaWidth = 16383;
     s->SlotChromaHeight = 16383;
 
-    if (source->matrix) {
-        // Filas: Y, U, V. Columnas: R, G, B y el desplazamiento.
-        static const int yuv[3][4] = { { 47, 157, 16, 64 }, { -26, -87, 112, 512 }, { 112, -102, -10, 512 } };
-        static const int order[2][3] = { { 0, 1, 2 }, { 1, 0, 2 } };  // Qué fila va a cada salida: Y U V, o U Y V
-        const int *row = order[source->matrix - 1];
-        MatrixStruct *m = &c->slotStruct[0].colorMatrixStruct;
-        m->matrix_enable = 1;
-        m->matrix_r_shift = 8;
-        m->matrix_coeff00 = coeff(yuv[row[0]][0]);
-        m->matrix_coeff01 = coeff(yuv[row[0]][1]);
-        m->matrix_coeff02 = coeff(yuv[row[0]][2]);
-        m->matrix_coeff03 = coeff(yuv[row[0]][3] << 8);
-        m->matrix_coeff10 = coeff(yuv[row[1]][0]);
-        m->matrix_coeff11 = coeff(yuv[row[1]][1]);
-        m->matrix_coeff12 = coeff(yuv[row[1]][2]);
-        m->matrix_coeff13 = coeff(yuv[row[1]][3] << 8);
-        m->matrix_coeff20 = coeff(yuv[row[2]][0]);
-        m->matrix_coeff21 = coeff(yuv[row[2]][1]);
-        m->matrix_coeff22 = coeff(yuv[row[2]][2]);
-        m->matrix_coeff23 = coeff(yuv[row[2]][3] << 8);
+    if (source->to_yuv) {
+        // De RGB completo a BT.709 limitado. Filas: Y, U, V. Columnas: R, G, B y el desplazamiento, sobre 1024.
+        static const double yuv[3][4] = { { 0.18259, 0.61423, 0.06201, 64 }, { -0.10064, -0.33857, 0.43922, 512 },
+                                          { 0.43922, -0.39894, -0.04027, 512 } };
+        // Visto en la consola: las salidas van en orden Y, V, U, y el chip divide entre 256 además de r_shift.
+        enum { SHIFT = 4 };
+        static const int rows[3] = { 0, 2, 1 };
+        uint64_t m[3][4];
+        for (int i = 0; i < 3; i++) {
+            for (int j = 0; j < 3; j++)
+                m[i][j] = coeff((int)lround(yuv[rows[i]][j] * (256 << SHIFT)));
+            m[i][3] = coeff((int)yuv[rows[i]][3] * 256 + 128);  // 128: medio paso, para redondear
+        }
+        MatrixStruct *out_m = &c->slotStruct[0].colorMatrixStruct;
+        *out_m = (MatrixStruct){
+            .matrix_enable = 1, .matrix_r_shift = SHIFT,
+            .matrix_coeff00 = m[0][0], .matrix_coeff01 = m[0][1], .matrix_coeff02 = m[0][2], .matrix_coeff03 = m[0][3],
+            .matrix_coeff10 = m[1][0], .matrix_coeff11 = m[1][1], .matrix_coeff12 = m[1][2], .matrix_coeff13 = m[1][3],
+            .matrix_coeff20 = m[2][0], .matrix_coeff21 = m[2][1], .matrix_coeff22 = m[2][2], .matrix_coeff23 = m[2][3],
+        };
     }
     return sizeof(ConfigStruct);
 }

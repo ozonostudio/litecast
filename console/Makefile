@@ -39,9 +39,9 @@ include $(DEVKITPRO)/libnx/switch_rules
 #---------------------------------------------------------------------------------
 TARGET		:=	litecast
 BUILD		:=	build
-SOURCES		:=	source pads video code
+SOURCES		:=	source pads video code encoder
 DATA		:=	data
-INCLUDES	:=	include protocol pads video code
+INCLUDES	:=	include protocol pads video code encoder
 #ROMFS	:=	romfs
 
 #---------------------------------------------------------------------------------
@@ -59,7 +59,7 @@ CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
-LIBS	:= -lnx
+LIBS	:= -lnx -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing

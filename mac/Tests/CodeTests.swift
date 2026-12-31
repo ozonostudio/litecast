@@ -24,33 +24,37 @@ final class CodeTests: XCTestCase {
     func testPageRecoversTheAddress() throws {
         let decode = try XCTUnwrap(page().objectForKeyedSubscript("addressOf"))
         var addresses = [ip(192, 168, 0, 0), ip(192, 168, 1, 50), ip(192, 168, 255, 255), ip(172, 16, 0, 1),
-                         ip(172, 31, 255, 254), ip(10, 0, 0, 2), ip(10, 127, 255, 255)]
+                         ip(172, 31, 255, 254), ip(10, 0, 0, 0), ip(10, 0, 255, 255), ip(10, 1, 0, 0), ip(10, 16, 255, 255)]
         addresses += (UInt32(0)..<3000).map { ip(192, 168, $0 % 256, $0 * 7 % 256) }
-        addresses += (UInt32(0)..<3000).map { ip(10, 0, 0, 0) + $0 * 2791 }
-        for address in addresses {
-            let code = String(format: "%08u", connect_code(address))
+        addresses += (UInt32(0)..<3000).map { ip(10, 0, 0, 0) + $0 * 371 }
+        for (key, address) in addresses.enumerated() {
+            let code = String(format: "%08u", connect_code(address, UInt32(key) &* 2654435761))
             XCTAssertEqual(code.count, 8)
             XCTAssertEqual(decode.call(withArguments: [code])?.toString(), text(address))
         }
     }
 
-    func testEveryHomeAddressHasItsOwnCode() {
-        let codes = Set((UInt32(0)..<65536).map { connect_code(ip(192, 168, 0, 0) + $0) })
-        XCTAssertEqual(codes.count, 65536)
+    func testEveryAddressAndKeyHasItsOwnCode() {
+        let codes = Set((UInt32(0)..<2000).flatMap { host in (UInt32(0)..<100).map { connect_code(ip(192, 168, 0, 0) + host * 32, $0) } })
+        XCTAssertEqual(codes.count, 200_000)
+        XCTAssertEqual(Set((UInt32(0)..<1000).map { connect_code(ip(10, 0, 0, 5), $0) }).count, 20)
     }
 
-    func testPublicAddressesHaveNoCode() {
-        for address in [ip(8, 8, 8, 8), ip(0, 0, 0, 0), ip(127, 0, 0, 1), ip(172, 32, 0, 1), ip(192, 169, 0, 1),
-                        ip(10, 128, 0, 1)] {
-            XCTAssertEqual(connect_code(address), UInt32.max)
+    func testWithoutAHomeAddressTheCodeOnlyServesToPlay() throws {
+        let decode = try XCTUnwrap(page().objectForKeyedSubscript("addressOf"))
+        for address in [ip(8, 8, 8, 8), ip(0, 0, 0, 0), ip(127, 0, 0, 1), ip(172, 32, 0, 1), ip(192, 169, 0, 1), ip(10, 17, 0, 1)] {
+            let code = connect_code(address, 123_456)
+            XCTAssertLessThan(code, 100_000_000)
+            XCTAssertNotEqual(code, connect_code(address, 123_457))
+            XCTAssertTrue(decode.call(withArguments: [String(format: "%08u", code)])?.isNull ?? false)
         }
     }
 
     func testTyposAreAlwaysNoticed() throws {
         let decode = try XCTUnwrap(page().objectForKeyedSubscript("addressOf"))
-        let homes = (UInt32(0)..<30).flatMap { [ip(192, 168, $0 % 3, 2 + $0 * 8), ip(10, $0 * 4, 0, 1 + $0), ip(172, 16 + $0 % 16, $0, 9)] }
+        let homes = (UInt32(0)..<30).flatMap { [ip(192, 168, $0 % 3, 2 + $0 * 8), ip(10, $0 / 2, 0, 1 + $0), ip(172, 16 + $0 % 16, $0, 9)] }
         for home in homes {
-            let right = Array(String(format: "%08u", connect_code(home)))
+            let right = Array(String(format: "%08u", connect_code(home, home)))
             var wrong: [[Character]] = []
             for place in 0..<8 {
                 for digit in "0123456789" where digit != right[place] {

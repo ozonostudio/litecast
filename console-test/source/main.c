@@ -1,21 +1,27 @@
-// Prueba del codificador propio de LiteCast. Se abre desde el menú homebrew, tarda menos de un minuto y deja
-// los resultados en /config/litecast/prueba. No cambia ningún ajuste ni instala nada.
+// Banco de pruebas de la captura y el vídeo propios de LiteCast. Se abre desde el menú homebrew y se deja abierto: el Mac
+// manda por wifi cada versión y cada prueba (scripts/run-test.py), e instala LiteCast. También se puede empezar con A.
+// Los resultados quedan además en /config/litecast/prueba. No cambia ningún ajuste.
+#include <dirent.h>
 #include <malloc.h>
+#include <math.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <switch.h>
 
-#include "enc_hw.h"
+#include "link.h"
+#include "screen_hw.h"
+#include "sound_hw.h"
 
+#define VERSION     "0.16"
 #define FOLDER      "sdmc:/config/litecast/prueba/"
-#define GRC_PROGRAM 0x0100000000000035ULL
-#define INPUTS      8
 #define COUNT(list) (sizeof(list) / sizeof(*(list)))
 
-// Para el vídeo hace falta el acceso de los módulos del sistema; para la pantalla, el normal de una app.
+// Hay varias entradas al chip de vídeo y cada una permite cosas distintas (open_chip). Para el texto, la normal.
 NvServiceType __nx_nv_service_type = NvServiceType_Auto;
 
 static char g_summary[24][78];
@@ -35,6 +41,9 @@ static void vlog(bool summary, const char *fmt, va_list args) {
         fprintf(file, "[%6u ms] %s\n", now_ms(), text);
         fclose(file);
     }
+    char line[288];
+    snprintf(line, sizeof(line), "[%6u ms] %s", now_ms(), text);
+    link_text(line);
     if (summary && g_summary_lines < (int)COUNT(g_summary))
         strlcpy(g_summary[g_summary_lines++], text, sizeof(g_summary[0]));
 }
@@ -88,475 +97,703 @@ static void test_system(void) {
     }
 }
 
-static void test_screenshot(void) {
-    note("captura de pantalla normal");
-    Result rc = capsscInitialize();
-    u8 *jpeg = malloc(CAPSSC_JPEG_BUFFER_SIZE);
-    if (R_SUCCEEDED(rc) && jpeg) {
-        u64 size = 0, total = 0;
-        int count = 0;
-        for (; count < 10; count++) {
-            u64 start = armGetSystemTick();
-            rc = capsscCaptureJpegScreenShot(&size, jpeg, CAPSSC_JPEG_BUFFER_SIZE, ViLayerStack_Screenshot, 1000000000);
-            if (R_FAILED(rc))
-                break;
-            total += armTicksToNs(armGetSystemTick() - start) / 1000;
-        }
-        if (count) {
-            result("Captura normal: %lu ms cada una, %lu KB", total / count / 1000, size >> 10);
-            save("captura.jpg", "wb", jpeg, size);
-        }
-    }
-    if (R_FAILED(rc))
-        result("Captura normal: error 0x%x", rc);
-    free(jpeg);
-    capsscExit();
-}
+// MARK: Pantalla de prueba
 
-// Con un juego abierto, la grabadora de la consola tiene lista su propia configuración del mismo chip. Se copia,
-// sin cambiar nada, para comparar con la de LiteCast si algo no sale.
-static void test_reference(void) {
-    note("configuracion de la grabadora");
-    u64 pid = 0;
-    Handle debug;
-    Result rc = pmdmntGetProcessId(&pid, GRC_PROGRAM);
+// La ventana normal de una app, en lugar de la de la biblioteca: esa no deja pedir el aviso de cambio de pantalla.
+static ViDisplay g_display;
+static ViLayer g_layer;
+static NWindow g_window;
+
+void __nx_win_init(void) {
+    Result rc = viInitialize(ViServiceType_Default);
     if (R_SUCCEEDED(rc))
-        rc = svcDebugActiveProcess(&debug, pid);
-    if (R_FAILED(rc)) {
-        note("no se pudo mirar: 0x%x", rc);
-        return;
-    }
-    enum { CHUNK = 0x100000, FOUND = 8, SIZE = 0x1000 };
-    u8 *chunk = malloc(CHUNK), *found = calloc(FOUND, SIZE);
-    u64 where[FOUND], read = 0, start = armGetSystemTick();
-    u32 count = 0;
-    // Mientras tanto la grabadora está parada, así que no se escribe en la tarjeta y hay un límite de tiempo.
-    for (u64 at = 0; chunk && found && count < FOUND;) {
-        MemoryInfo info;
-        u32 page;
-        if (R_FAILED(svcQueryDebugProcessMemory(&info, &page, debug, at)) || info.addr + info.size <= at)
-            break;
-        at = info.addr + info.size;
-        if ((info.perm & Perm_Rw) != Perm_Rw || (info.type & 0xFF) == MemType_Io)
-            continue;
-        for (u64 a = info.addr; a < at && count < FOUND; a += CHUNK) {
-            u64 size = at - a < CHUNK ? at - a : CHUNK;
-            if (armTicksToNs(armGetSystemTick() - start) > 2000000000ULL)
-                goto done;
-            if (R_FAILED(svcReadDebugProcessMemory(chunk, debug, a, size)))
-                continue;
-            read += size;
-            for (u64 i = 0; i + 4 <= size && count < FOUND; i += 0x100) {
-                if (!enc_is_setup(*(u32 *)(chunk + i)))
-                    continue;
-                u64 copy = size - i < SIZE ? size - i : SIZE;
-                memcpy(found + count * SIZE, chunk + i, copy);
-                where[count++] = a + i;
-            }
-        }
-    }
-done:
-    svcCloseHandle(debug);
-    note("mirados %lu KB en %lu ms", read >> 10, armTicksToNs(armGetSystemTick() - start) / 1000000);
-    for (u32 i = 0; i < count; i++)
-        note("  configuracion %u en 0x%lx", i, where[i]);
-    result("Referencia de la grabadora: %u", count);
-    if (count)
-        save("grabadora.bin", "wb", found, count * SIZE);
-    free(chunk);
-    free(found);
+        rc = viOpenDefaultDisplay(&g_display);
+    if (R_SUCCEEDED(rc))
+        rc = viCreateLayer(&g_display, &g_layer);
+    if (R_SUCCEEDED(rc))
+        rc = viSetLayerScalingMode(&g_layer, ViScalingMode_FitToLayer);
+    if (R_SUCCEEDED(rc))
+        rc = nwindowCreateFromLayer(&g_window, &g_layer);
+    if (R_FAILED(rc))
+        diagAbortWithResult(rc);
 }
 
+void __nx_win_exit(void) {
+    nwindowClose(&g_window);
+    viCloseLayer(&g_layer);
+    viCloseDisplay(&g_display);
+    viExit();
+}
+
+NWindow *nwindowGetDefault(void) {
+    return &g_window;
+}
+
+enum { CELL = 40, CELLS = 16, FIRST_NUMBER = 0x1357 };  // Empieza alto: una zona negra se lee como 0
+static atomic_bool g_drawing;
+static atomic_bool g_heavy;             // Fondo de ruido que cambia entero en cada imagen: pesa como un juego movido
+enum { DRAW_LOG = 60 * 60 };
+static u64 g_queued[DRAW_LOG];          // Cuándo se entregó cada dibujo a la pantalla, en microsegundos
+static u8 *g_noise;
+enum { NOISE_STEP = 0x10000, NOISE_STEPS = 16, IMAGE_SIZE = ENC_W * 768 * 4 };
+static atomic_uint g_drawn;
+
+static atomic_uint g_draw_us, g_draw_max;  // Lo que tarda cada dibujo: si pasa de un refresco, el fallo es de la prueba
+
+// Pinta directamente en el orden de memoria del chip, que es mucho más rápido que convertir la imagen entera.
+static void fill(u8 *image, u32 stride, u32 x0, u32 y0, u32 width, u32 height, u32 color) {
+    for (u32 y = y0; y < y0 + height && y < ENC_H; y++)
+        for (u32 x = x0; x < x0 + width && x < ENC_W; x++)
+            *(u32 *)(image + bl_offset(x * 4, y, stride, 16)) = color;
+}
+
+// Dibuja sin parar. Cada imagen lleva su número arriba, en cuadros blancos y negros, y una barra que se mueve: así se
+// sabe cuántas imágenes distintas dio la captura.
+static void draw_thread(void *arg) {
+    Framebuffer *screen = arg;
+    for (u32 n = FIRST_NUMBER; atomic_load(&g_drawing); n++) {
+        u32 stride;
+        u8 *image = framebufferBegin(screen, &stride);
+        const u64 start = armGetSystemTick();
+        static u32 heavy_drawn;
+        if (atomic_load(&g_heavy) && g_noise) {
+            memcpy(image, g_noise + n * 7 % NOISE_STEPS * NOISE_STEP, IMAGE_SIZE);
+            heavy_drawn = n;
+        } else if (heavy_drawn && n - heavy_drawn <= 2) {
+            memset(image, 0x40, IMAGE_SIZE);
+        }
+        for (u32 y = CELL; n < FIRST_NUMBER + 2 && y < ENC_H; y++)  // El fondo, en las dos imágenes de la ventana
+            for (u32 x = 0; x < ENC_W; x++)
+                test_rgba(x, y, 0, image + bl_offset(x * 4, y, stride, 16));
+        for (u32 i = 0; i < CELLS; i++)
+            fill(image, stride, i * CELL, 0, CELL, CELL, n >> i & 1 ? 0xFFFFFFFF : 0xFF000000);
+        fill(image, stride, 0, ENC_H - CELL, ENC_W, CELL, 0xFF000000);
+        fill(image, stride, n * 8 % ENC_W, ENC_H - CELL, CELL, CELL, 0xFFFFFFFF);
+        framebufferEnd(screen);
+        if (n - FIRST_NUMBER < DRAW_LOG)
+            g_queued[n - FIRST_NUMBER] = armTicksToNs(armGetSystemTick()) / 1000;
+        const u32 us = (u32)(armTicksToNs(armGetSystemTick() - start) / 1000);
+        atomic_store(&g_draw_us, us);
+        if (n > FIRST_NUMBER + 2 && us > atomic_load(&g_draw_max))
+            atomic_store(&g_draw_max, us);
+        atomic_store(&g_drawn, n + 1);
+    }
+}
+
+static Framebuffer g_screen;
+static Thread g_draw_thread;
+
+static bool start_drawing(void) {
+    Result rc = framebufferCreate(&g_screen, nwindowGetDefault(), ENC_W, ENC_H, PIXEL_FORMAT_RGBA_8888, 2);
+    if (R_FAILED(rc)) {
+        result("Pantalla de prueba: 0x%x", rc);
+        return false;
+    }
+    rc = threadCreate(&g_draw_thread, draw_thread, &g_screen, NULL, 0x4000, 0x2C, 1);
+    if (rc == KERNELRESULT(InvalidCoreId) || rc == KERNELRESULT(InvalidCombination))
+        rc = threadCreate(&g_draw_thread, draw_thread, &g_screen, NULL, 0x4000, 0x2C, -2);  // Sin permiso para ese núcleo
+    if (R_SUCCEEDED(rc)) {
+        atomic_store(&g_drawing, true);
+        rc = threadStart(&g_draw_thread);
+        if (R_FAILED(rc)) {
+            atomic_store(&g_drawing, false);
+            threadClose(&g_draw_thread);
+        }
+    }
+    if (R_FAILED(rc)) {
+        result("Pantalla de prueba: 0x%x", rc);
+        framebufferClose(&g_screen);
+        return false;
+    }
+    svcSleepThread(300000000);  // Que ya haya algo dibujado
+    return true;
+}
+
+static void stop_drawing(void) {
+    atomic_store(&g_drawing, false);
+    threadWaitForExit(&g_draw_thread);
+    threadClose(&g_draw_thread);
+    framebufferClose(&g_screen);
+}
+
+static u32 since_us(u64 start) {
+    return (u32)(armTicksToNs(armGetSystemTick() - start) / 1000);
+}
+
+// MARK: Chip de vídeo
+
+enum { FRAMES = 3 };
 static HwEngine g_enc, g_vic;
 static HwEncoder g_encoder;
-static HwBuffer g_inputs[INPUTS], g_pitch;
-static EncVariant g_best = { .name = "bloques log2", .block_height = 2, .mbc_mb_size = 80 };
-
-static Result encode(const HwBuffer *input, const EncVariant *variant, bool idr, u32 index, int qp, EncStatus *status,
-                     u32 *us) {
-    static u32 idr_id;
-    idr_id += idr;
-    const EncFrame frame = { .idr = idr, .index = index, .idr_id = idr_id, .qp = qp,
-                             .bitstream_size = HW_BITSTREAM_SIZE };
-    return hw_encode(&g_encoder, &g_enc, input, variant, &frame, status, us);
-}
+static HwConverter g_converter;
+static HwBuffer g_frames[FRAMES];  // Imágenes ya convertidas, listas para codificar
 
 static u32 frame_size(const EncStatus *status) {
     u32 size = (status->bits + 7) / 8;
     return size < HW_BITSTREAM_SIZE ? size : HW_BITSTREAM_SIZE;
 }
 
-static bool prepare_encoder(void) {
-    note("abriendo el codificador");
-    Result rc = hw_open(&g_enc, "/dev/nvhost-msenc", 0x21);
-    note("codificador: 0x%x, contador %u", rc, g_enc.syncpt);
-    if (R_SUCCEEDED(rc))
-        rc = hw_encoder_init(&g_encoder, &g_enc);
-    for (u32 i = 0; i < INPUTS && R_SUCCEEDED(rc); i++) {
-        rc = hw_alloc(&g_inputs[i], ENC_NV12_SIZE, true);
-        if (R_SUCCEEDED(rc))
-            rc = hw_map(&g_enc, &g_inputs[i], &g_inputs[i].enc);
-        if (R_SUCCEEDED(rc))
-            test_nv12(g_inputs[i].data, i, false);
+// Con el acceso de los módulos del sistema se puede capturar, convertir y codificar.
+static Result open_chip(void) {
+    __nx_nv_service_type = NvServiceType_System;
+    Result rc = nvInitialize();
+    if (R_SUCCEEDED(rc) && R_FAILED(rc = nvMapInit()))
+        nvExit();
+    if (R_SUCCEEDED(rc) && R_FAILED(rc = nvFenceInit())) {
+        nvMapExit();
+        nvExit();
     }
-    if (R_SUCCEEDED(rc))
-        rc = hw_alloc(&g_pitch, ENC_NV12_SIZE, false);
-    if (R_SUCCEEDED(rc))
-        rc = hw_map(&g_enc, &g_pitch, &g_pitch.enc);
-    if (R_SUCCEEDED(rc))
-        test_nv12(g_pitch.data, 0, true);
     if (R_FAILED(rc))
-        result("Codificador: no se pudo abrir (0x%x)", rc);
-    note("memoria preparada: 0x%x", rc);
-    return R_SUCCEEDED(rc);
-}
-
-static void test_layouts(void) {
-    static const EncVariant list[] = {
-        { .name = "bloques log2", .block_height = 2 },
-        { .name = "bloques en GOB", .block_height = 4 },
-        { .name = "bloques log2, modo 1", .block_height = 2, .bl_mode = 1 },
-        { .name = "bloques en GOB, modo 1", .block_height = 4, .bl_mode = 1 },
-        { .name = "bloques log2 mas 1", .block_height = 3 },
-        { .name = "bloques en lineas", .block_height = 32 },
-        { .name = "sin bloques", .pitch = true },
-    };
-    int best = -1;
-    for (u32 i = 0; i < COUNT(list) && !g_enc.dead; i++) {
-        EncVariant variant = list[i];
-        variant.mbc_mb_size = 80;
-        EncStatus status = { 0 };
-        u32 us = 0;
-        note("imagen completa, %s", variant.name);
-        Result rc = encode(variant.pitch ? &g_pitch : &g_inputs[0], &variant, true, 0, 26, &status, &us);
-        if (R_FAILED(rc)) {
-            result("Imagen, %s: error 0x%x", variant.name, rc);
-            continue;
-        }
-        const u8 *reference = g_encoder.ref[g_encoder.last].data;
-        int match = enc_match(reference, 0);
-        note("  error %u/%u, %u bytes, QP %u, %u us, parecido %d.%02d dB, intra %u inter %u, %u ciclos", status.error,
-             status.ucode_error, frame_size(&status), status.qp, us, match / 100, match % 100, status.intra, status.inter,
-             status.cycles);
-        char name[32];
-        snprintf(name, sizeof(name), "imagen-%u.h264", i);
-        save_headers(name);
-        save(name, "ab", g_encoder.bitstream.data, frame_size(&status));
-        if (i == 0)
-            save("imagen-0-referencia.bin", "wb", reference, ENC_REF_SIZE);
-        if (match > best) {
-            best = match;
-            g_best = variant;
-        }
-    }
-    result("Imagen: %d.%02d dB con %s", best / 100, best < 0 ? 0 : best % 100, g_best.name);
-}
-
-static void test_motion(void) {
-    static const EncVariant list[] = {
-        { .name = "80", .mbc_mb_size = 80 },
-        { .name = "80 con historia", .mbc_mb_size = 80, .temporal = true },
-        { .name = "45", .mbc_mb_size = 45 },
-        { .name = "128", .mbc_mb_size = 128 },
-        { .name = "256", .mbc_mb_size = 256 },
-        { .name = "0", .mbc_mb_size = 0 },
-    };
-    if (g_best.pitch)  // El resto de pruebas usan imágenes por bloques.
-        g_best = (EncVariant){ .name = "bloques log2", .block_height = 2 };
-    u32 best_size = UINT32_MAX;
-    const EncVariant layout = g_best;
-    for (u32 i = 0; i < COUNT(list) && !g_enc.dead; i++) {
-        EncVariant variant = layout;
-        variant.mbc_mb_size = list[i].mbc_mb_size;
-        variant.temporal = list[i].temporal;
-        char name[32];
-        snprintf(name, sizeof(name), "movimiento-%u.h264", i);
-        save_headers(name);
-        note("movimiento, busqueda %s", list[i].name);
-        u32 total = 0, longest = 0;
-        int match = 9999;
-        bool ok = true;
-        for (u32 n = 0; n < INPUTS && ok; n++) {
-            EncStatus status = { 0 };
-            u32 us = 0;
-            Result rc = encode(&g_inputs[n], &variant, n == 0, n, 26, &status, &us);
-            ok = R_SUCCEEDED(rc) && !status.error && !status.ucode_error;
-            note("  %u: 0x%x, error %u/%u, %u bytes, %u us, intra %u inter %u", n, rc, status.error, status.ucode_error,
-                 frame_size(&status), us, status.intra, status.inter);
-            if (R_FAILED(rc))
-                break;
-            save(name, "ab", g_encoder.bitstream.data, frame_size(&status));
-            int m = enc_match(g_encoder.ref[g_encoder.last].data, n);
-            match = m < match ? m : match;
-            if (n)
-                total += frame_size(&status);
-            longest = us > longest ? us : longest;
-        }
-        note("  %s: %u bytes por fotograma, hasta %u us, parecido minimo %d.%02d dB", ok ? "bien" : "mal",
-             total / (INPUTS - 1), longest, match / 100, match % 100);
-        if (ok && match > 2500 && total < best_size) {
-            best_size = total;
-            g_best = variant;
-        }
-    }
-    if (best_size == UINT32_MAX)
-        result("Movimiento: ninguna variante sirve");
-    else
-        result("Movimiento: bien con busqueda %u%s", g_best.mbc_mb_size, g_best.temporal ? " e historia" : "");
-}
-
-static void test_speed(const char *label, const char *file) {
-    enum { FRAMES = 120 };
-    note("velocidad, %s", label);
-    if (file)
-        save_headers(file);
-    u64 total = 0, bytes = 0;
-    u32 longest = 0, n = 0;
-    for (; n < FRAMES; n++) {
-        EncStatus status = { 0 };
-        u32 us = 0;
-        // Va y vuelve por las imágenes, para que el movimiento sea continuo.
-        u32 step = n % (2 * INPUTS - 2), input = step < INPUTS ? step : 2 * INPUTS - 2 - step;
-        if (R_FAILED(encode(&g_inputs[input], &g_best, n == 0, n, 26, &status, &us)) || status.error)
-            break;
-        if (file)
-            save(file, "ab", g_encoder.bitstream.data, frame_size(&status));
-        total += us;
-        bytes += frame_size(&status);
-        longest = us > longest ? us : longest;
-    }
-    if (n < FRAMES)
-        result("Velocidad, %s: fallo en el fotograma %u", label, n);
-    else
-        result("%s: %lu us por fotograma, max. %u, %lu Mbps a 60", label, total / n, longest, bytes / n * 480 / 1000000);
-}
-
-static void test_clock(void) {
-    test_speed("Reloj normal", "video.h264");
-    MmuRequest request;
-    Result rc = mmuInitialize();
-    if (R_FAILED(rc)) {
-        note("reloj del codificador: 0x%x", rc);
-        return;
-    }
-    rc = mmuRequestInitialize(&request, MmuModuleId_Nvenc, 8, false);
-    if (R_SUCCEEDED(rc)) {
-        u32 hz = 0;
-        rc = mmuRequestSetAndWait(&request, 716800000, -1);
-        mmuRequestGet(&request, &hz);
-        note("reloj pedido: 0x%x, ahora %u Hz", rc, hz);
-        test_speed("Reloj alto", NULL);
-        mmuRequestSetAndWait(&request, 0, -1);
-        mmuRequestFinalize(&request);
-    }
-    mmuExit();
-}
-
-static HwBuffer g_converted;
-static HwConverter g_converter;
-static int g_matrix = 1;
-
-static bool prepare_converter(void) {
-    note("abriendo el conversor");
-    Result rc = hw_open(&g_vic, "/dev/nvhost-vic", 0x5D);
-    note("conversor: 0x%x, contador %u", rc, g_vic.syncpt);
-    if (R_SUCCEEDED(rc))
-        rc = hw_alloc(&g_converted, ENC_NV12_SIZE, true);
-    if (R_SUCCEEDED(rc))
-        rc = hw_map(&g_vic, &g_converted, &g_converted.vic);
-    if (R_SUCCEEDED(rc) && !g_enc.dead && g_enc.syncpt)
-        rc = hw_map(&g_enc, &g_converted, &g_converted.enc);
-    if (R_FAILED(rc))
-        result("Conversor: no se pudo abrir (0x%x)", rc);
-    return R_SUCCEEDED(rc);
-}
-
-static void test_convert(void) {
-    enum { ROWS = 768, GOBS = 16 };
-    HwBuffer rgba;
-    Result rc = hw_alloc(&rgba, ENC_W * 4 * ROWS, true);
-    if (R_SUCCEEDED(rc))
-        rc = hw_map(&g_vic, &rgba, &rgba.vic);
-    if (R_FAILED(rc)) {
-        note("imagen de color: 0x%x", rc);
-        return;
-    }
-    for (u32 y = 0; y < ENC_H; y++)
-        for (u32 x = 0; x < ENC_W; x++)
-            test_rgba(x, y, 0, (u8 *)rgba.data + bl_offset(x * 4, y, ENC_W * 4, GOBS));
-    u32 best = UINT32_MAX, time = 0;
-    for (int matrix = 0; matrix <= 2 && !g_vic.dead; matrix++) {
-        const VicSource source = { ENC_W, ENC_H, ENC_W * 4, ROWS, 4, 31, matrix };
-        u32 us = 0, error = 0;
-        note("conversion de color %d", matrix);
-        rc = hw_convert(&g_converter, &g_vic, &rgba, 0, &source, &g_converted, &us);
-        note("  0x%x, %u us", rc, us);
-        if (R_FAILED(rc))
-            continue;
-        const u8 *luma = g_converted.data, *chroma = luma + ENC_LUMA_SIZE;
-        for (u32 bar = 0; bar < 8; bar++) {
-            u32 x = bar * ENC_W / 8 + 80, y = 90;
-            size_t at = bl_offset(x, y / 2, ENC_W, ENC_BLOCK_GOBS);
-            u8 got[3] = { luma[bl_offset(x, y, ENC_W, ENC_BLOCK_GOBS)], chroma[at], chroma[at + 1] }, want[3];
-            test_yuv(x, y, 0, want);
-            note("  barra %u: %u %u %u, esperado %u %u %u", bar, got[0], got[1], got[2], want[0], want[1], want[2]);
-            for (int i = 0; i < 3; i++)
-                error += (u32)abs(got[i] - want[i]);
-        }
-        char name[32];
-        snprintf(name, sizeof(name), "color-%d.nv12", matrix);
-        save(name, "wb", g_converted.data, ENC_NV12_SIZE);
-        if (matrix && error < best) {
-            best = error;
-            g_matrix = matrix;
-            time = us;
-        }
-    }
-    if (best == UINT32_MAX)
-        result("Conversion de color: ninguna sirve");
-    else
-        result("Conversion de color %d: %u us, diferencia media %u", g_matrix, time, best / 24);
-    hw_free(&rgba, NULL, &g_vic);
-}
-
-// La memoria en la que el sistema dibuja HOME y sus menús
-typedef struct {
-    s32 count, unused;
-    struct { u64 offset, size; s32 width, height; } slots[16];
-} SharedLayout;
-
-static Result shared_buffer(u64 id, u32 *nvmap, u64 *size, SharedLayout *layout) {
-    const struct { u64 id, aruid; } in = { id, appletGetAppletResourceUserId() };
-    struct { u32 nvmap, unused; u64 size; } out = { 0 };
-    Result rc = serviceDispatchInOut(viGetSession_ISystemDisplayService(), 8225, in, out,
-        .in_send_pid = true,
-        .buffer_attrs = { SfBufferAttr_HipcMapAlias | SfBufferAttr_Out },
-        .buffers = { { layout, sizeof(*layout) } },
-    );
-    *nvmap = out.nvmap;
-    *size = out.size;
+        __nx_nv_service_type = NvServiceType_Auto;
     return rc;
 }
 
-static void test_home(void) {
-    note("imagen de HOME");
-    u64 handle = 0, size = 0;
-    u32 nvmap = 0;
-    SharedLayout layout = { 0 };
-    Result rc = appletGetSystemSharedBufferHandle(&handle);
-    note("identificador: 0x%x, %lu", rc, handle);
-    rc = viInitialize(ViServiceType_Default);
-    if (R_FAILED(rc)) {
-        result("HOME: pantalla no disponible (0x%x)", rc);
-        return;
-    }
-    // Si el sistema no da el identificador a esta app, se prueban los primeros: son números pequeños.
-    rc = handle ? shared_buffer(handle, &nvmap, &size, &layout) : MAKERESULT(Module_Libnx, LibnxError_NotFound);
-    note("identificador %lu: 0x%x", handle, rc);
-    for (u64 id = 0; R_FAILED(rc) && id < 16; id++) {
-        rc = shared_buffer(id, &nvmap, &size, &layout);
-        note("identificador %lu: 0x%x", id, rc);
-    }
-    if (R_FAILED(rc)) {
-        result("HOME: el sistema no da su imagen (0x%x)", rc);
-        viExit();
-        return;
-    }
-    note("memoria %u, %lu KB, %d imagenes", nvmap, size >> 10, layout.count);
-    HwBuffer shared;
-    rc = hw_import(&shared, nvmap);
-    note("compartida: 0x%x, %u KB, tipo 0x%x", rc, shared.map.size >> 10, (u32)shared.map.kind);
-    if (R_SUCCEEDED(rc))
-        rc = hw_map(&g_vic, &shared, &shared.vic);
-    u32 done = 0;
-    for (int i = 0; R_SUCCEEDED(rc) && i < layout.count && i < 16 && !g_vic.dead; i++) {
-        const u32 width = (u32)layout.slots[i].width, height = (u32)layout.slots[i].height;
-        note("  %d: %ux%u, posicion 0x%lx, %lu bytes", i, width, height, layout.slots[i].offset, layout.slots[i].size);
-        u32 rows = (height + 127) & ~127u;
-        // Solo se lee lo que encaja con seguridad dentro de la memoria compartida.
-        if (width != ENC_W || height != ENC_H || layout.slots[i].offset % 256 ||
-            layout.slots[i].offset + (u64)width * 4 * rows > shared.map.size)
-            continue;
-        const VicSource source = { width, height, width * 4, rows, 4, 31, g_matrix };
-        u32 us = 0;
-        Result step = hw_convert(&g_converter, &g_vic, &shared, (u32)layout.slots[i].offset, &source, &g_converted, &us);
-        note("  conversion: 0x%x, %u us", step, us);
-        if (R_FAILED(step))
-            break;
-        char name[32];
-        snprintf(name, sizeof(name), "home-%d.nv12", i);
-        save(name, "wb", g_converted.data, ENC_NV12_SIZE);
-        if (!g_converted.enc || g_enc.dead)
-            continue;
-        EncStatus status = { 0 };
-        step = encode(&g_converted, &g_best, true, 0, 24, &status, &us);
-        note("  codificada: 0x%x, error %u/%u, %u bytes, %u us", step, status.error, status.ucode_error,
-             frame_size(&status), us);
-        if (R_FAILED(step))
-            continue;
-        snprintf(name, sizeof(name), "home-%d.h264", i);
-        save_headers(name);
-        save(name, "ab", g_encoder.bitstream.data, frame_size(&status));
-        done++;
-    }
-    result("HOME: %u de %d imagenes (0x%x)", done, layout.count, rc);
-    hw_free(&shared, NULL, &g_vic);
-    viExit();
-}
-
-static void run(void) {
-    mkdir("sdmc:/config", 0777);
-    mkdir("sdmc:/config/litecast", 0777);
-    mkdir("sdmc:/config/litecast/prueba", 0777);
-    g_start = armGetSystemTick();
-    g_summary_lines = 0;
-    remove(FOLDER "informe.txt");
-    note("LiteCast Prueba 0.1");
-    test_system();
-    test_screenshot();
-    test_reference();
-
-    if (serviceIsActive(nvGetServiceSession()))
-        note("aviso: el acceso al chip de la pantalla seguia abierto");
-    __nx_nv_service_type = NvServiceType_System;
-    Result rc = nvInitialize();
-    if (R_SUCCEEDED(rc))
-        rc = nvMapInit();
-    if (R_SUCCEEDED(rc))
-        rc = nvFenceInit();
-    note("acceso al chip de video: 0x%x", rc);
-    if (R_FAILED(rc)) {
-        result("Chip de video: sin acceso (0x%x)", rc);
-    } else {
-        bool encoder = prepare_encoder();
-        if (encoder) {
-            test_layouts();
-            test_motion();
-            test_clock();
-        }
-        if (prepare_converter()) {
-            test_convert();
-            if (!g_vic.dead)
-                test_home();
-        }
-    }
-    note("cerrando");
-    hw_free(&g_converter.config, NULL, &g_vic);
-    if (g_converted.owned)
-        hw_free(&g_converted, &g_enc, &g_vic);
-    for (u32 i = 0; i < INPUTS; i++)
-        if (g_inputs[i].owned)
-            hw_free(&g_inputs[i], &g_enc, NULL);
-    if (g_pitch.owned)
-        hw_free(&g_pitch, &g_enc, NULL);
-    hw_encoder_exit(&g_encoder, &g_enc);
-    hw_close(&g_vic);
-    hw_close(&g_enc);
+static void close_chip(void) {
     nvFenceExit();
     nvMapExit();
     nvExit();
     __nx_nv_service_type = NvServiceType_Auto;
+}
+
+static bool open_engines(void) {
+    Result rc = hw_open(&g_enc, "/dev/nvhost-msenc", 0x21);
+    if (R_SUCCEEDED(rc))
+        rc = hw_encoder_init(&g_encoder, &g_enc);
+    if (R_SUCCEEDED(rc))
+        rc = hw_open(&g_vic, "/dev/nvhost-vic", 0x5D);
+    for (u32 i = 0; i < FRAMES && R_SUCCEEDED(rc); i++) {
+        rc = hw_alloc(&g_frames[i], ENC_NV12_SIZE, true);
+        if (R_SUCCEEDED(rc))
+            rc = hw_map(&g_vic, &g_frames[i], &g_frames[i].vic);
+        if (R_SUCCEEDED(rc))
+            rc = hw_map(&g_enc, &g_frames[i], &g_frames[i].enc);
+    }
+    result("Motores del chip: 0x%x", rc);
+    return R_SUCCEEDED(rc);
+}
+
+static void close_engines(void) {
+    hw_free(&g_converter.config, NULL, &g_vic);
+    for (u32 i = 0; i < FRAMES; i++)
+        if (g_frames[i].data)
+            hw_free(&g_frames[i], &g_enc, &g_vic);
+    hw_encoder_exit(&g_encoder, &g_enc);
+    hw_close(&g_enc);
+    hw_close(&g_vic);
+    memset(&g_enc, 0, sizeof(g_enc));
+    memset(&g_vic, 0, sizeof(g_vic));
+    memset(&g_converter, 0, sizeof(g_converter));
+}
+
+static Result encode(const HwBuffer *input, u32 index, EncStatus *status, u32 *us) {
+    static u32 idr_id;
+    idr_id += index == 0;
+    const EncFrame frame = { .idr = index == 0, .index = index, .idr_id = idr_id, .qp = 24,
+                             .bitstream_size = HW_BITSTREAM_SIZE };
+    Result rc = hw_encode(&g_encoder, &g_enc, input, &frame, status, us);
+    return R_SUCCEEDED(rc) && !enc_ok(status) ? MAKERESULT(Module_Libnx, LibnxError_BadInput) : rc;
+}
+
+static Result save_image(const char *name, const HwBuffer *frame) {
+    char file[48];
+    EncStatus status = { 0 };
+    u32 us = 0;
+    Result rc = encode(frame, 0, &status, &us);
+    if (R_FAILED(rc))
+        return rc;
+    snprintf(file, sizeof(file), "%s.h264", name);
+    save_headers(file);
+    save(file, "ab", g_encoder.bitstream.data, frame_size(&status));
+    return 0;
+}
+
+// El número dibujado en una imagen ya convertida, o -1 si no es la pantalla de prueba.
+static int drawn_number(const HwBuffer *frame) {
+    int number = 0;
+    for (u32 i = 0; i < CELLS; i++) {
+        u8 light = ((const u8 *)frame->data)[bl_offset(i * CELL + CELL / 2, CELL / 2, ENC_W, ENC_BLOCK_GOBS)];
+        if (light > 40 && light < 210)
+            return -1;
+        number |= (light >= 210) << i;
+    }
+    return number;
+}
+
+// MARK: Memoria de la pantalla
+
+static HwScreen g_shared;
+
+static Result convert_slot(u32 slot, const HwBuffer *output, u32 *us) {
+    return hw_screen_convert(&g_shared, &g_converter, &g_vic, slot, output, us);
+}
+
+// Guarda una imagen de cada sitio, para ver en el ordenador qué hay.
+static void save_slots(const char *label) {
+    for (u32 i = 0; i < SCREEN_SLOTS && !g_vic.dead && !g_enc.dead; i++) {
+        u32 us = 0;
+        Result rc = convert_slot(i, &g_frames[0], &us);
+        note("  sitio %u: 0x%x, numero %d de %u", i, rc, R_SUCCEEDED(rc) ? drawn_number(&g_frames[0]) : -1,
+             atomic_load(&g_drawn));
+        if (R_FAILED(rc))
+            continue;
+        char name[40];
+        snprintf(name, sizeof(name), "%s-%u", label, i);
+        save_image(name, &g_frames[0]);
+    }
+}
+
+// MARK: Captura directa
+
+#define CAPTURE_NS 100000000
+
+static Result capture(ViLayerStack stack) {
+    return hw_screen_capture(stack, CAPTURE_NS);
+}
+
+// ¿Tiene ese sitio una imagen de prueba de hace menos de un segundo?
+static bool is_fresh(u32 slot) {
+    u32 us = 0;
+    int now = atomic_load(&g_drawn) & 0xFFFF;
+    if (R_FAILED(convert_slot(slot, &g_frames[0], &us)))
+        return false;
+    int number = drawn_number(&g_frames[0]);
+    return number > 0 && ((now - number) & 0xFFFF) < 60;
+}
+
+static bool find_capture(void) {
+    Result rc = capture(ViLayerStack_Screenshot);
+    const bool fresh = R_SUCCEEDED(rc) && is_fresh(SCREEN_SLOT);
+    result("Captura directa: 0x%x, %s", rc, fresh ? "la imagen aparece" : "sin imagen");
+    if (!fresh)
+        save_slots("sitio");
+    return fresh;
+}
+
+static int g_stack = -1;
+static u32 g_delay;         // Cuánto esperar desde que cambia la pantalla para pedir la captura
+static Event g_vsync;
+
+typedef struct { u32 count, different, skipped, capturing, longest; u64 total; int last; } Pace;
+
+static void pace_add(Pace *pace, u32 us, const HwBuffer *frame) {
+    const int number = drawn_number(frame);
+    pace->count++;
+    pace->capturing += us;
+    pace->longest = us > pace->longest ? us : pace->longest;
+    if (number >= 0 && number != pace->last) {
+        pace->different++;
+        pace->skipped += pace->last > 0 && number > pace->last ? (u32)(number - pace->last - 1) : 0;
+        pace->last = number;
+    }
+}
+
+static Result paced_capture(ViLayerStack stack, u32 delay, u32 *us) {
+    eventWait(&g_vsync, 100000000);
+    if (delay)
+        svcSleepThread(delay * 1000ll);
+    const u64 start = armGetSystemTick();
+    Result rc = capture(stack);
+    *us = since_us(start);
+    return rc;
+}
+
+static void show_pace(const char *name, Pace *pace, Result rc) {
+    const u64 total = pace->total ? pace->total : 1;
+    result("%s: %u/s, %u distintas, %u saltadas (0x%x)", name, (u32)(pace->count * 1000000ull / total),
+           (u32)(pace->different * 1000000ull / total), pace->skipped, rc);
+    if (pace->count)
+        note("  capturar %u us, max. %u; dibujar %u us, max. %u", pace->capturing / pace->count, pace->longest,
+             atomic_load(&g_draw_us), atomic_load(&g_draw_max));
+    atomic_store(&g_draw_max, 0);
+}
+
+static Result measure(ViLayerStack stack, u32 delay, u32 duration, Pace *pace) {
+    Result rc = 0;
+    memset(pace, 0, sizeof(*pace));
+    const u64 start = armGetSystemTick();
+    while (R_SUCCEEDED(rc) && since_us(start) < duration) {
+        u32 us = 0, converting = 0;
+        rc = paced_capture(stack, delay, &us);
+        if (R_SUCCEEDED(rc))
+            rc = convert_slot(SCREEN_SLOT, &g_frames[0], &converting);
+        if (R_SUCCEEDED(rc))
+            pace_add(pace, us, &g_frames[0]);
+    }
+    pace->total = since_us(start);
+    return rc;
+}
+
+static void test_stacks(void) {
+    static const struct { const char *name; ViLayerStack stack; } stacks[] = {
+        { "capturas", ViLayerStack_Screenshot }, { "pantalla", ViLayerStack_Lcd }, { "todo", ViLayerStack_Default },
+        { "grabacion", ViLayerStack_Recording }, { "juego", ViLayerStack_ApplicationForDebug },
+    };
+    for (u32 i = 0; i < COUNT(stacks) && !g_vic.dead; i++) {
+        Pace pace;
+        Result rc = measure(stacks[i].stack, 0, 1000000, &pace);
+        char name[40];
+        snprintf(name, sizeof(name), "Capas de %s", stacks[i].name);
+        show_pace(name, &pace, rc);
+        if (!pace.count)
+            continue;
+        snprintf(name, sizeof(name), "capa-%s", stacks[i].name);
+        save_image(name, &g_frames[0]);
+        if (g_stack < 0 && pace.different)
+            g_stack = stacks[i].stack;
+    }
+}
+
+static void test_delays(void) {
+    u32 best = 0;
+    for (u32 delay = 0; delay <= 12000 && !g_vic.dead; delay += 4000) {
+        Pace pace;
+        Result rc = measure((ViLayerStack)g_stack, delay, 1500000, &pace);
+        char name[40];
+        snprintf(name, sizeof(name), "Espera de %u ms", delay / 1000);
+        show_pace(name, &pace, rc);
+        if (pace.different > best) {
+            best = pace.different;
+            g_delay = delay;
+        }
+    }
+}
+
+// MARK: Cadena completa
+
+enum { VIDEO_FRAMES = 300, VIDEO_MAX = 0x1000000 };
+static Semaphore g_free, g_ready;
+static atomic_bool g_stop;
+static struct { u8 *data; size_t size; u32 count, us, longest; Result rc; } g_video;
+
+static void encode_thread(void *arg) {
+    (void)arg;
+    for (u32 n = 0;; n++) {
+        semaphoreWait(&g_ready);
+        if (atomic_load(&g_stop))
+            break;
+        EncStatus status = { 0 };
+        u32 us = 0;
+        g_video.rc = encode(&g_frames[n % FRAMES], n, &status, &us);
+        if (R_FAILED(g_video.rc))
+            atomic_store(&g_stop, true);
+        const u32 size = frame_size(&status);
+        if (R_SUCCEEDED(g_video.rc) && g_video.size + size <= VIDEO_MAX) {
+            memcpy(g_video.data + g_video.size, g_encoder.bitstream.data, size);
+            g_video.size += size;
+            g_video.count++;
+        }
+        g_video.us += us;
+        g_video.longest = us > g_video.longest ? us : g_video.longest;
+        semaphoreSignal(&g_free);
+    }
+}
+
+// Capturar y convertir en un hilo y codificar en otro, como lo haría LiteCast.
+static void test_chain(void) {
+    note("cadena completa");
+    memset(&g_video, 0, sizeof(g_video));
+    g_video.data = malloc(VIDEO_MAX);
+    atomic_store(&g_stop, false);
+    Thread thread;
+    semaphoreInit(&g_free, FRAMES);
+    semaphoreInit(&g_ready, 0);
+    Result rc = g_video.data ? threadCreate(&thread, encode_thread, NULL, NULL, 0x4000, 0x2C, -2)
+                             : MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+    if (R_FAILED(rc) || R_FAILED(rc = threadStart(&thread))) {
+        result("Cadena completa: no se pudo preparar (0x%x)", rc);
+        free(g_video.data);
+        return;
+    }
+    u32 n = 0, converting = 0;
+    Pace pace = { 0 };
+    const u64 start = armGetSystemTick();
+    for (; n < VIDEO_FRAMES; n++) {
+        semaphoreWait(&g_free);
+        if (atomic_load(&g_stop))
+            break;
+        u32 us = 0, one = 0;
+        if (R_FAILED(rc = paced_capture((ViLayerStack)g_stack, g_delay, &one)))
+            break;
+        if (R_FAILED(rc = convert_slot(SCREEN_SLOT, &g_frames[n % FRAMES], &us)))
+            break;
+        converting += us;
+        pace_add(&pace, one, &g_frames[n % FRAMES]);
+        semaphoreSignal(&g_ready);
+    }
+    pace.total = since_us(start);
+    svcSleepThread(100000000);  // Que termine lo que tenga pendiente
+    atomic_store(&g_stop, true);
+    semaphoreSignal(&g_ready);
+    threadWaitForExit(&thread);
+    threadClose(&thread);
+    if (n)
+        note("  convertir %u us, espera %u ms", converting / n, g_delay / 1000);
+    if (g_video.count)
+        note("  codificar %u us, max. %u, %lu KB", g_video.us / g_video.count, g_video.longest, g_video.size >> 10);
+    show_pace("Cadena completa", &pace, R_FAILED(rc) ? rc : g_video.rc);
+    save_headers("cadena.h264");
+    save("cadena.h264", "ab", g_video.data, g_video.size);
+    free(g_video.data);
+}
+
+// Si la consola se colgó hace poco, Atmosphère dejó un informe: se manda con los resultados.
+static void collect_reports(void) {
+    static const char *const folders[] = { "crash_reports", "fatal_reports", "fatal_errors" };
+    const time_t now = time(NULL);
+    for (u32 i = 0; i < COUNT(folders); i++) {
+        char folder[64];
+        snprintf(folder, sizeof(folder), "sdmc:/atmosphere/%s", folders[i]);
+        DIR *dir = opendir(folder);
+        for (struct dirent *entry; dir && (entry = readdir(dir));) {
+            char path[400], name[80];
+            struct stat info;
+            snprintf(path, sizeof(path), "%s/%s", folder, entry->d_name);
+            if (stat(path, &info) || !S_ISREG(info.st_mode) || info.st_size > 0x100000 || now - info.st_mtime > 6 * 3600)
+                continue;
+            note("informe reciente de la consola: %s/%s", folders[i], entry->d_name);
+            u8 *data = malloc((size_t)info.st_size);
+            FILE *file = data ? fopen(path, "rb") : NULL;
+            if (file && fread(data, 1, (size_t)info.st_size, file) == (size_t)info.st_size) {
+                snprintf(name, sizeof(name), "consola-%.50s", entry->d_name);
+                save(name, "wb", data, (size_t)info.st_size);
+            }
+            if (file)
+                fclose(file);
+            free(data);
+        }
+        if (dir)
+            closedir(dir);
+    }
+}
+
+static bool open_screen(void) {
+    const Result rc = hw_screen_open(&g_shared, &g_vic);
+    result("Memoria de la pantalla: 0x%x", rc);
+    return R_SUCCEEDED(rc);
+}
+
+static void test_capture(void) {
+    Result rc = open_chip();
+    if (R_FAILED(rc)) {
+        result("Chip de video: 0x%x", rc);
+        return;
+    }
+    g_stack = -1;
+    rc = viGetDisplayVsyncEvent(&g_display, &g_vsync);
+    note("aviso de cambio de pantalla: 0x%x", rc);
+    if (R_SUCCEEDED(rc) && open_engines()) {
+        if (open_screen() && start_drawing()) {
+            if (find_capture()) {
+                test_stacks();
+                if (g_stack >= 0)
+                    test_delays();
+                if (g_stack >= 0 && !g_vic.dead && !g_enc.dead)
+                    test_chain();
+            }
+            stop_drawing();
+        }
+        hw_screen_close(&g_shared, &g_vic);
+    }
+    close_engines();
+    close_chip();
+    eventClose(&g_vsync);
+}
+
+// MARK: Sonido
+
+// Escucha un programa durante un segundo y anota lo fuerte que suena.
+static void listen(const char *name, u64 process_id) {
+    static s16 all[48][SOUND_BLOCK / 2];
+    HwSound sound;
+    Result rc = hw_sound_open(&sound, process_id);
+    if (R_FAILED(rc)) {
+        result("Sonido de %s (%lu): 0x%x", name, process_id, rc);
+        return;
+    }
+    u32 blocks = 0, peak = 0;
+    const u64 start = armGetSystemTick();
+    while (blocks < COUNT(all) && since_us(start) < 1500000 && R_SUCCEEDED(rc = hw_sound_read(&sound, all[blocks], 300000000)))
+        blocks++;
+    const u32 us = since_us(start);
+    for (u32 i = 0; i < blocks * SOUND_BLOCK / 2; i++) {
+        const u32 level = (u32)abs(all[0][i]);
+        peak = level > peak ? level : peak;
+    }
+    result("Sonido de %s (%lu): %u bloques en %u ms, pico %u (0x%x)", name, process_id, blocks, us / 1000, peak, rc);
+    note("  %u Hz, %u canales, formato %u, estado %u", sound.info.rate, sound.info.channels, sound.info.format, sound.info.state);
+    hw_sound_close(&sound);
+    char file[40];
+    snprintf(file, sizeof(file), "sonido-%s.pcm", name);
+    save(file, "wb", all, blocks * SOUND_BLOCK);
+}
+
+static void test_sound(void) {
+    enum { SAMPLES = 48000 * 2 };
+    const size_t size = (SAMPLES * 4 + 0xFFF) & ~0xFFFul;
+    s16 *tone = memalign(0x1000, size);
+    if (!tone)
+        return;
+    memset(tone, 0, size);
+    for (u32 i = 0; i < SAMPLES; i++)  // Muy bajito: 440 Hz a la izquierda y 880 a la derecha
+        for (u32 side = 0; side < 2; side++)
+            tone[i * 2 + side] = (s16)(600 * sinf(2 * (float)M_PI * 440 * (float)(side + 1) * (float)(i % 48000) / 48000));
+    armDCacheFlush(tone, size);
+    AudioOutBuffer buffer = { .buffer = tone, .buffer_size = size, .data_size = SAMPLES * 4 };
+    Result rc = audoutInitialize();
+    if (R_SUCCEEDED(rc))
+        rc = audoutStartAudioOut();
+    if (R_SUCCEEDED(rc))
+        rc = audoutAppendAudioOutBuffer(&buffer);
+    note("tono de prueba: 0x%x", rc);
+    listen("esta-app", appletGetAppletResourceUserId());
+    u64 game = 0;
+    rc = pmdmntGetApplicationProcessId(&game);
+    if (R_SUCCEEDED(rc))
+        listen("juego", game);
+    else
+        note("sin juego abierto: 0x%x", rc);
+    listen("todo", 0);
+    audoutStopAudioOut();
+    audoutExit();
+    free(tone);
+}
+
+// MARK: Retraso
+
+enum { DELAY_SECONDS = 24 };
+static u64 g_vsyncs[DRAW_LOG];
+static u32 g_vsync_count;
+
+static u64 now_us(void) {
+    return armTicksToNs(armGetSystemTick()) / 1000;
+}
+
+// Un pitido cada segundo, oído con la misma pieza que usa LiteCast: cuánto pasa desde que se entrega hasta que se copia.
+static void test_sound_delay(void) {
+    enum { BEEPS = 4, SAMPLES = 4800 };
+    static s16 block[SOUND_BLOCK / 2];
+    const size_t size = (SAMPLES * 4 + 0xFFF) & ~0xFFFul;
+    s16 *beep = memalign(0x1000, size);
+    HwSound sound;
+    Result rc = beep ? hw_sound_open(&sound, appletGetAppletResourceUserId()) : MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+    if (R_FAILED(rc)) {
+        result("Retraso del sonido: 0x%x", rc);
+        free(beep);
+        return;
+    }
+    for (u32 i = 0; i < SAMPLES * 2; i++)
+        beep[i] = i / 2 % 48 < 24 ? 1200 : -1200;
+    armDCacheFlush(beep, size);
+    AudioOutBuffer buffer = { .buffer = beep, .buffer_size = size, .data_size = SAMPLES * 4 };
+    rc = audoutInitialize();
+    if (R_SUCCEEDED(rc))
+        rc = audoutStartAudioOut();
+    for (u32 n = 0; n < BEEPS && R_SUCCEEDED(rc); n++) {
+        for (u64 quiet = now_us(); now_us() - quiet < 500000;)  // Vacía lo del pitido anterior
+            hw_sound_read(&sound, block, 100000000);
+        AudioOutBuffer *released;
+        u32 count = 0;
+        audoutGetReleasedAudioOutBuffer(&released, &count);
+        const u64 sent = now_us();
+        rc = audoutAppendAudioOutBuffer(&buffer);
+        bool found = false;
+        while (R_SUCCEEDED(rc) && !found && now_us() - sent < 500000) {
+            if (R_FAILED(hw_sound_read(&sound, block, 100000000)))
+                continue;
+            const u64 stamp = now_us() - 21333;  // Como lo marca LiteCast
+            for (u32 i = 0; i < SOUND_BLOCK / 4 && !found; i++) {
+                if (abs(block[i * 2]) < 600)
+                    continue;
+                found = true;
+                note("pitido %u: copiado %ld us despues de entregarlo; su hora en LiteCast, %+ld us", n, (long)(now_us() - sent),
+                     (long)(stamp + i * 1000000ull / 48000 - sent));
+            }
+        }
+        if (!found)
+            note("pitido %u: no aparece", n);
+    }
+    result("Retraso del sonido: 0x%x", rc);
+    audoutStopAudioOut();
+    audoutExit();
+    hw_sound_close(&sound);
+    free(beep);
+}
+
+// La cuadrícula con número, mientras el Mac la recibe a través de LiteCast. Queda anotado cuándo se dibujó cada una y cuándo
+// cambió la pantalla: con eso se sabe cuánto tarda cada imagen en llegar. Primero ligera y después tan pesada como un juego.
+static void test_delay(void) {
+    test_sound_delay();
+    g_noise = malloc(IMAGE_SIZE + NOISE_STEP * NOISE_STEPS);
+    u32 seed = 1;
+    for (size_t i = 0; g_noise && i < (IMAGE_SIZE + NOISE_STEP * NOISE_STEPS) / 4; i += 4) {
+        seed = seed * 1664525 + 1013904223;
+        for (u32 k = 0; k < 4; k++)  // De cuatro en cuatro puntos: parecido al detalle de un juego
+            ((u32 *)g_noise)[i + k] = 0xFF000000 | (seed >> 8 & 0x7F7F7F);
+    }
+    memset(g_queued, 0, sizeof(g_queued));
+    g_vsync_count = 0;
+    atomic_store(&g_heavy, false);
+    if (start_drawing()) {
+        Result rc = viGetDisplayVsyncEvent(&g_display, &g_vsync);
+        const u64 start = now_us();
+        result("Cuadricula durante %u s (0x%x)", DELAY_SECONDS, rc);
+        while (R_SUCCEEDED(rc) && now_us() - start < DELAY_SECONDS * 1000000ull) {
+            atomic_store(&g_heavy, now_us() - start > DELAY_SECONDS * 500000ull);
+            if (R_SUCCEEDED(eventWait(&g_vsync, 100000000)) && g_vsync_count < DRAW_LOG)
+                g_vsyncs[g_vsync_count++] = now_us();
+        }
+        if (R_SUCCEEDED(rc))
+            eventClose(&g_vsync);
+        note("dibujar: %u us, max. %u", atomic_load(&g_draw_us), atomic_load(&g_draw_max));
+        stop_drawing();
+        save("dibujos.bin", "wb", g_queued, (atomic_load(&g_drawn) - FIRST_NUMBER) * sizeof(u64));
+        save("pantalla.bin", "wb", g_vsyncs, g_vsync_count * sizeof(u64));
+    }
+    free(g_noise);
+    g_noise = NULL;
+}
+
+static void run(LinkEvent what) {
+    mkdir("sdmc:/config/litecast/prueba", 0777);
+    g_start = armGetSystemTick();
+    g_summary_lines = 0;
+    DIR *old = opendir(FOLDER);  // Lo de la prueba anterior: que no se mezcle.
+    for (struct dirent *entry; old && (entry = readdir(old));) {
+        char path[320];
+        snprintf(path, sizeof(path), FOLDER "%s", entry->d_name);
+        remove(path);
+    }
+    if (old)
+        closedir(old);
+    note("LiteCast Prueba " VERSION "%s", link_connected() ? ", con el Mac" : "");
+    collect_reports();
+    test_system();
+    if (what == LINK_RUN_DELAY) {
+        test_delay();
+    } else {
+        test_sound();
+        if (what != LINK_RUN_SOUND)
+            test_capture();
+    }
     note("terminado");
+    link_folder(FOLDER);
+}
+
+static void show(bool done) {
+    consoleClear();
+    printf("\x1b[3;5H\x1b[1mLITECAST - BANCO DE PRUEBAS " VERSION "\x1b[0m");
+    printf("\x1b[6;5HDeja esta pantalla abierta: el Mac manda las pruebas por wifi.");
+    if (!link_listening())
+        printf("\x1b[9;5HSin wifi. Lo intento de nuevo cada pocos segundos.");
+    else {
+        printf("\x1b[9;5HDireccion:  \x1b[1;36m%s\x1b[0m     Clave:  \x1b[1;36m%s\x1b[0m", link_address(), link_key());
+        printf("\x1b[11;5H%s", link_connected() ? "\x1b[1;32mMac conectado.\x1b[0m" : "Esperando al Mac.");
+    }
+    printf("\x1b[14;5HDurante cada prueba se ven unas barras de color moviendose.");
+    for (int i = 0; done && i < g_summary_lines; i++)
+        printf("\x1b[%d;3H%s", 17 + i, g_summary[i]);
+    printf("\x1b[42;5HA  Empezar una prueba sin el Mac        +  Salir");
+    consoleUpdate(NULL);
 }
 
 int main(int argc, char *argv[]) {
@@ -566,45 +803,40 @@ int main(int argc, char *argv[]) {
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     padInitializeDefault(&pad);
     pmdmntInitialize();
-    bool done = false, waiting = true;
+    mkdir("sdmc:/config", 0777);
+    mkdir("sdmc:/config/litecast", 0777);
+    appletSetMediaPlaybackState(true);  // Que no se duerma ni se apague la pantalla mientras espera
+    link_start();
+    u64 tried = armGetSystemTick();
+    bool done = false, changed = true;
     consoleInit(NULL);
     while (appletMainLoop()) {
-        if (waiting) {
-            consoleClear();
-            printf("\x1b[4;5H\x1b[1mLITECAST - PRUEBA DE VIDEO\x1b[0m");
-            if (!done) {
-                printf("\x1b[7;5HComprueba si tu consola puede usar el video propio de LiteCast.");
-                printf("\x1b[8;5HNo instala nada ni cambia ajustes.");
-                printf("\x1b[11;5HMejor con un juego abierto en segundo plano.");
-                printf("\x1b[12;5HLa pantalla se quedara quieta o en negro menos de un minuto.");
-                printf("\x1b[15;5HSi pasan dos minutos sin cambios, manten pulsado el boton de");
-                printf("\x1b[16;5Hencendido 12 segundos. El informe se guarda igualmente.");
-                printf("\x1b[20;5H\x1b[1;32mA\x1b[0m  Empezar");
-            } else {
-                for (int i = 0; i < g_summary_lines; i++)
-                    printf("\x1b[%d;3H%s", 7 + i, g_summary[i]);
-                printf("\x1b[34;5HListo. Los resultados estan en la microSD:");
-                printf("\x1b[35;5H/config/litecast/prueba");
-            }
-            printf("\x1b[40;5H+  Salir");
-            consoleUpdate(NULL);
-            waiting = false;
+        if (!link_listening() && since_us(tried) > 3000000) {
+            changed |= link_start();
+            tried = armGetSystemTick();
         }
+        const LinkEvent event = link_listening() ? link_poll() : LINK_NOTHING;
+        if (event == LINK_RELOAD)
+            break;
         padUpdate(&pad);
-        u64 down = padGetButtonsDown(&pad);
+        const u64 down = padGetButtonsDown(&pad);
         if (down & HidNpadButton_Plus)
             break;
-        if ((down & HidNpadButton_A) && !done) {
+        if (event == LINK_RUN || event == LINK_RUN_SOUND || event == LINK_RUN_DELAY || (down & HidNpadButton_A)) {
             consoleExit(NULL);
-            appletSetMediaPlaybackState(true);  // Que no se duerma a mitad
-            run();
-            appletSetMediaPlaybackState(false);
+            run(event);
             consoleInit(NULL);
-            done = waiting = true;
+            done = true;
+            changed = true;
         }
+        if (changed || event == LINK_CHANGED)
+            show(done);
+        changed = false;
         svcSleepThread(16000000);
     }
     consoleExit(NULL);
+    link_stop();
+    appletSetMediaPlaybackState(false);
     pmdmntExit();
     return 0;
 }

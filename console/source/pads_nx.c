@@ -2,7 +2,7 @@
 // Switch Lite): el servicio HDLS crea mandos que los juegos ven como si estuvieran emparejados.
 //
 // En cuanto hay un segundo mando, los juegos dejan de atender a los controles integrados. Por eso
-// en modo portátil se crean dos: uno que copia esos controles (jugador 1) y el del móvil (jugador 2).
+// en modo portátil se crea además uno que copia esos controles (jugador 1), delante de los de los móviles.
 // Cuándo se conecta y se recupera cada uno lo decide pads.c.
 #include "platform.h"
 
@@ -18,10 +18,9 @@
 
 // Entre el hilo principal, que pide y consulta, y el de los mandos.
 static Mutex g_lock;
-static u32 g_wanted;       // 0 = sin mandos; cada petición de crearlos usa un número nuevo
-static LcPadPhase g_phase;
-static Result g_error;
-static LcPad g_phone;
+static bool g_wanted[LC_MAX_PLAYERS];
+static PadResult g_results[LC_MAX_PLAYERS];
+static LcPad g_phones[LC_MAX_PLAYERS];
 
 // Solo del hilo de los mandos.
 static HiddbgHdlsHandle g_handles[NUM_PADS];
@@ -54,6 +53,7 @@ static Result init_services(void) {
         g_can_watch = R_SUCCEEDED(watch);
         if (!g_can_watch)
             plat_log("no se puede vigilar la pantalla de mandos: 0x%x", watch);
+        pminfoInitialize();  // Si falla, solo falta en el registro qué juego es.
         hid_ready = true;
     }
     if (!debug_ready && R_FAILED(rc = hiddbgInitialize()))
@@ -66,7 +66,9 @@ static Result init_services(void) {
 }
 
 static bool attach(int pad, uint32_t *error) {
-    const u32 body = pad == PAD_LITE ? 0xFF2D2D2D : 0xFF2B00E4;
+    // Un color por jugador, para reconocerse en la pantalla de elegir mandos: gris, rojo, azul y verde.
+    static const u32 colors[NUM_PADS] = { 0xFF2D2D2D, 0xFF2B00E4, 0xFFE6780A, 0xFF46B41E };
+    const u32 body = colors[pad];
     const HiddbgHdlsDeviceInfo info = {
         .deviceType         = HidDeviceType_FullKey15,  // Mando Pro
         .npadInterfaceType  = HidNpadInterfaceType_Bluetooth,
@@ -147,6 +149,14 @@ static PadConsole look_at_console(LcPad *lite) {
         last_ms = now;
         u64 pid;
         choosing = g_can_watch && R_SUCCEEDED(pmdmntGetProcessId(&pid, CONTROLLER_APPLET));
+        // Qué juego es: unos aceptan más mandos y otros no, y sin esto el registro no lo aclara.
+        static u64 last_game;
+        u64 game = 0;
+        if (g_can_watch && R_SUCCEEDED(pmdmntGetApplicationProcessId(&pid)) && R_FAILED(pminfoGetProgramId(&game, pid)))
+            game = 0;
+        if (game != last_game)
+            plat_log("juego abierto: %016lx", game);
+        last_game = game;
         if (memcmp(seen, current, sizeof(seen))) {
             memcpy(seen, current, sizeof(seen));
             plat_log("la consola ve: integrados=%x/%x j1=%x j2=%x j3=%x j4=%x",
@@ -155,15 +165,6 @@ static PadConsole look_at_console(LcPad *lite) {
     }
     console.choosing = choosing;
     return console;
-}
-
-static void publish(u32 request, LcPadPhase phase, Result error) {
-    mutexLock(&g_lock);
-    if (g_wanted == request) {
-        g_phase = phase;
-        g_error = error;
-    }
-    mutexUnlock(&g_lock);
 }
 
 static Result open_pads(Pads *pads) {
@@ -182,39 +183,47 @@ static Result open_pads(Pads *pads) {
 static void pad_thread(void *arg) {
     (void)arg;
     static Pads pads;
-    u32 opened = 0;
     bool active = false;
     for (;;) {
+        bool wanted[LC_MAX_PLAYERS], any = false;
+        LcPad states[NUM_PADS] = {0};
+        PadResult results[LC_MAX_PLAYERS];
         mutexLock(&g_lock);
-        u32 wanted = g_wanted;
-        LcPad states[NUM_PADS] = { [PAD_PHONE] = g_phone };
+        for (int i = 0; i < LC_MAX_PLAYERS; i++) {
+            any |= wanted[i] = g_wanted[i];
+            states[PAD_PHONE + i] = g_phones[i];
+        }
         mutexUnlock(&g_lock);
 
-        if (wanted != opened) {
-            if (active)
-                pads_stop(&pads);
-            opened = wanted;
-            Result rc = wanted ? open_pads(&pads) : 0;
-            active = wanted && R_SUCCEEDED(rc);
-            if (R_FAILED(rc)) {
-                plat_log("mandos no disponibles: 0x%x", rc);
-                publish(wanted, LcPadFailed, rc);
-            }
-        }
-        if (!active) {
-            plat_sleep_ms(50);
-            continue;
-        }
-
-        uint32_t error;
-        PadConsole console = look_at_console(&states[PAD_LITE]);
-        LcPadPhase phase = pads_update(&pads, states, &console, plat_now_ms(), &error);
-        publish(opened, phase, error);
-        if (phase == LcPadFailed) {
+        if (active && !any) {
             pads_stop(&pads);
             active = false;
         }
-        svcSleepThread(PERIOD_NS);
+        Result rc = 0;
+        if (any && !active) {
+            rc = open_pads(&pads);
+            active = R_SUCCEEDED(rc);
+            if (!active)
+                plat_log("mandos no disponibles: 0x%x", rc);
+        }
+        if (active) {
+            PadConsole console = look_at_console(&states[PAD_LITE]);
+            pads_update(&pads, states, wanted, &console, plat_now_ms(), results);
+        }
+
+        mutexLock(&g_lock);
+        for (int i = 0; i < LC_MAX_PLAYERS; i++) {
+            if (!wanted[i] || !g_wanted[i])
+                continue;
+            g_results[i] = active ? results[i] : (PadResult){ LcPadFailed, rc };
+            if (g_results[i].phase == LcPadFailed)
+                g_wanted[i] = false;  // Hasta que lo pida otra vez
+        }
+        mutexUnlock(&g_lock);
+        if (active)
+            svcSleepThread(PERIOD_NS);
+        else
+            plat_sleep_ms(50);
     }
 }
 
@@ -228,38 +237,35 @@ static Result start_thread(void) {
     return rc;
 }
 
-void plat_pad_open(void) {
-    static u32 requests;
+void plat_pad_open(int player) {
     Result rc = start_thread();
     mutexLock(&g_lock);
     if (R_FAILED(rc)) {
-        g_phase = LcPadFailed;
-        g_error = rc;
-    } else if (g_phase == LcPadOff || g_phase == LcPadFailed) {
-        g_phase = LcPadStarting;
-        g_error = 0;
-        g_wanted = ++requests;
+        g_results[player] = (PadResult){ LcPadFailed, rc };
+    } else if (!g_wanted[player]) {
+        g_results[player] = (PadResult){ LcPadStarting, 0 };
+        g_wanted[player] = true;
     }
     mutexUnlock(&g_lock);
 }
 
-void plat_pad_close(void) {
+void plat_pad_close(int player) {
     mutexLock(&g_lock);
-    g_wanted = 0;
-    g_phase = LcPadOff;
+    g_wanted[player] = false;
+    g_results[player] = (PadResult){ LcPadOff, 0 };
     mutexUnlock(&g_lock);
 }
 
-LcPadPhase plat_pad_phase(uint32_t *error) {
+LcPadPhase plat_pad_phase(int player, uint32_t *error) {
     mutexLock(&g_lock);
-    LcPadPhase phase = g_phase;
-    *error = g_error;
+    PadResult result = g_results[player];
     mutexUnlock(&g_lock);
-    return phase;
+    *error = result.error;
+    return result.phase;
 }
 
-void plat_pad_set(const LcPad *pad) {
+void plat_pad_set(int player, const LcPad *pad) {
     mutexLock(&g_lock);
-    g_phone = *pad;
+    g_phones[player] = *pad;
     mutexUnlock(&g_lock);
 }

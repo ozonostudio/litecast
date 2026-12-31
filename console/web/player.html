@@ -9,38 +9,68 @@
 <link rel="icon" href="data:,">
 <title>LiteCast</title>
 <style>
-html, body { margin: 0; height: 100%; background: #000; color: #f2f2f2; overflow: hidden;
-  font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
-video { position: fixed; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
-button { font: inherit; font-weight: 600; color: inherit; border: 0; border-radius: 10px; padding: 12px 18px;
-  min-height: 48px; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: #0d0d12; color: #fff; overflow: hidden;
+  font: 16px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+video, #screen { position: fixed; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; background: #0d0d12; }
+svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+button { font: inherit; font-weight: 600; color: #fff; border: 0; border-radius: 14px; margin: 0; padding: 0 20px;
+  min-height: 56px; background: #2b2b36; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation; }
+button:active { background: #454553; }
 button:focus { outline: 3px solid #fff; outline-offset: 2px; }
-#start { position: fixed; left: 50%; top: 50%; -webkit-transform: translate(-50%, -50%);
-  transform: translate(-50%, -50%); background: #e4002b; color: #fff; font-size: 1.15em; padding: 16px 28px;
-  white-space: nowrap; }
-#status, #bar { position: fixed; left: 50%; -webkit-transform: translateX(-50%); transform: translateX(-50%);
-  background: rgba(20, 20, 22, .88); border-radius: 14px; }
-#status { top: 24px; top: calc(16px + env(safe-area-inset-top)); padding: 10px 18px; width: max-content; max-width: 80%;
-  text-align: center; box-sizing: border-box; font-variant-numeric: tabular-nums; }
-#bar { bottom: 24px; bottom: calc(16px + env(safe-area-inset-bottom)); padding: 4px; white-space: nowrap;
-  transition: opacity .2s; }
-#bar button[aria-pressed="true"] { background: rgba(255, 255, 255, .16); }
-.idle #bar { opacity: 0; pointer-events: none; }
-.idle { cursor: none; }
+button.main { background: #e4002b; }
+button.main:active { background: #b80022; }
 [hidden] { display: none !important; }
 
-#join { position: fixed; top: 0; right: 0; bottom: 0; left: 0; overflow: auto; background: rgba(0, 0, 0, .8); }
-#join form { box-sizing: border-box; width: 90%; max-width: 21em; margin: 8vh auto 0; padding: 20px;
-  background: #1c1c1f; border-radius: 16px; text-align: center; }
-#join h1 { margin: 0 0 8px; font-size: 1.25em; }
-#join p { margin: 0 0 16px; color: #c9c9ce; }
-#join #join-error { color: #ff8a8a; }
-#code { box-sizing: border-box; width: 100%; margin-bottom: 16px; padding: 10px; border: 2px solid #6b6b73;
-  border-radius: 10px; background: #000; color: #fff; font: inherit; font-size: 1.8em; letter-spacing: .3em;
-  text-align: center; }
-#code:focus { outline: none; border-color: #fff; }
-#join button { width: 100%; }
-#join button[type="submit"] { background: #e4002b; color: #fff; }
+/* Inicio: la imagen ya se ve detrás */
+#home { position: fixed; top: 0; right: 0; bottom: 0; left: 0; overflow: auto; text-align: center;
+  background: rgba(13, 13, 18, .86); }
+#home div { position: absolute; top: 50%; left: 50%; width: 88%; max-width: 24em;
+  -webkit-transform: translate(-50%, -50%); transform: translate(-50%, -50%); }
+#home svg { width: 72px; height: 72px; margin: 0 auto 8px; stroke-width: 1.6; }
+#home svg .wave { stroke: #ff4d63; }
+#home h1 { margin: 0; font-size: 2.1em; line-height: 1.1; letter-spacing: -.02em; }
+#home p { margin: 6px 0 24px; min-height: 1.35em; color: #c3c3cf; }
+#home button { width: 47%; margin: 0 1%; min-height: 72px; font-size: 1.25em; }
+
+/* Avisos: mensaje arriba en el centro, jugador a la izquierda y wifi a la derecha */
+#status, #me, #wifi { position: fixed; top: 16px; top: calc(12px + env(safe-area-inset-top)); box-sizing: border-box;
+  padding: 8px 14px; border-radius: 12px; background: rgba(20, 20, 28, .9); font-weight: 600; }
+#status { left: 50%; -webkit-transform: translateX(-50%); transform: translateX(-50%); width: max-content; max-width: 56%;
+  text-align: center; font-variant-numeric: tabular-nums; }
+#me { left: 16px; left: calc(12px + env(safe-area-inset-left)); transition: opacity .2s; }
+#me.p2 { background: #e4002b; } #me.p3 { background: #0a6fd6; } #me.p4 { background: #17813a; }
+#wifi { right: 16px; right: calc(12px + env(safe-area-inset-right)); background: #ffc53d; color: #1d1500; }
+
+#bar { position: fixed; left: 50%; bottom: 16px; bottom: calc(12px + env(safe-area-inset-bottom));
+  -webkit-transform: translateX(-50%); transform: translateX(-50%); padding: 6px; border-radius: 18px;
+  background: rgba(20, 20, 28, .9); white-space: nowrap; font-size: 0; transition: opacity .2s; }
+#bar button { width: 84px; min-height: 60px; padding: 6px 2px; background: transparent; font-size: 13px; line-height: 1.2; }
+#bar button:active, #bar button[aria-pressed="true"] { background: #454553; }
+#bar button#play { background: #e4002b; }
+#bar button#play.on { background: transparent; }
+#bar svg { width: 26px; height: 26px; margin: 0 auto 3px; }
+#mute .off, #mute.muted .loud { display: none; }
+#mute.muted .off { display: inline; }
+.idle #bar, .idle #me { opacity: 0; pointer-events: none; }
+.idle { cursor: none; }
+.only video, .only #screen { visibility: hidden; }
+
+/* Código para jugar: teclado propio, que en la TV se usa con las flechas */
+#join { position: fixed; top: 0; right: 0; bottom: 0; left: 0; overflow: auto; background: #0d0d12; text-align: center; }
+#join h1 { margin: 0; font-size: 1.5em; line-height: 1.15; }
+#join p { margin: 4px 0 14px; color: #c3c3cf; }
+#join p.error { color: #ff8f9c; }
+#pad { box-sizing: border-box; width: 100%; max-width: 21em; margin: 0 auto; padding: 5vh 16px 16px; }
+#digits { margin-bottom: 14px; white-space: nowrap; font-size: 0; }
+#digits b { display: inline-block; box-sizing: border-box; width: 10.6%; height: 54px; margin: 0 .7%; border-radius: 10px;
+  background: #1f1f29; border: 2px solid #4a4a5a; font-size: 28px; line-height: 50px; vertical-align: top;
+  font-variant-numeric: tabular-nums; }
+#digits b.now { border-color: #fff; }
+#digits b.half { margin-right: 4%; }
+#keys { font-size: 0; }
+#keys button { width: 31.33%; margin: 1%; min-height: 58px; padding: 0; font-size: 24px; }
+#keys button.word { font-size: 16px; background: transparent; }
 
 /* Botones en pantalla: solo en móviles y tabletas, así que aquí sí se puede usar CSS moderno. */
 #controls { --vh: 1vh; --zone: min(calc(var(--vh) * 36), 24vw); position: fixed; top: 0; right: 0; bottom: 0; left: 0;
@@ -51,43 +81,72 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
 .left { left: max(12px, env(safe-area-inset-left)); }
 .right { right: max(12px, env(safe-area-inset-right)); }
 .row { display: flex; gap: 6px; }
-.row i { width: calc(var(--zone) / 3); height: max(36px, calc(var(--vh) * 10)); border-radius: 10px; }
+.row i { width: calc(var(--zone) / 3); height: max(36px, calc(var(--vh) * 10)); border-radius: 12px; }
 .zone { position: relative; width: var(--zone); height: var(--zone); border-radius: 50%; }
 #controls i { display: flex; align-items: center; justify-content: center; box-sizing: border-box; font-style: normal;
-  background: rgba(60, 60, 66, .6); border: 1px solid rgba(255, 255, 255, .45); color: #fff; }
-#controls i.on { background: rgba(255, 255, 255, .85); color: #000; }
+  background: rgba(43, 43, 54, .62); border: 1px solid rgba(255, 255, 255, .45); color: #fff; }
+#controls i.on { background: #fff; color: #0d0d12; }
 .zone i { position: absolute; width: 36%; height: 36%; border-radius: 50%; }
 .zone .n { top: 0; left: 32%; }
 .zone .s { bottom: 0; left: 32%; }
 .zone .w { left: 0; top: 32%; }
 .zone .e { right: 0; top: 32%; }
-.dpad i { border-radius: 10px; }
-.stick { background: rgba(60, 60, 66, .35); border: 1px solid rgba(255, 255, 255, .45); box-sizing: border-box; }
+.dpad i { border-radius: 12px; }
+.stick { background: rgba(43, 43, 54, .38); border: 1px solid rgba(255, 255, 255, .45); box-sizing: border-box; }
 .stick i { top: 25%; left: 25%; width: 50%; height: 50%; }
 .touch #stats { display: none; }
-.touch #status { max-width: 46%; }
+/* La barra cabe siempre: entre los mandos o, en vertical, a lo ancho. */
+.touch #bar { display: flex; box-sizing: border-box; width: max-content;
+  max-width: calc(100% - 2 * min(36vh, 24vw) - 2 * max(12px, env(safe-area-inset-left)) - 24px); }
 @supports (height: 1dvh) { #controls { --vh: 1dvh; } }  /* Sin contar las barras del navegador */
 @media (orientation: portrait) {
-  .touch video { top: env(safe-area-inset-top); height: 56.25vw; }
-  .touch #bar { top: calc(env(safe-area-inset-top) + 56.25vw - 64px); bottom: auto; }
-  .touch #status { top: calc(env(safe-area-inset-top) + 56.25vw + 8px); max-width: 94%; }
-  #controls { --zone: min(42vw, calc(var(--vh) * 23)); }
+  .touch video, .touch #screen { top: calc(env(safe-area-inset-top) + 52px); height: 56.25vw; }
+  .touch #bar { top: calc(env(safe-area-inset-top) + 60px + 56.25vw); bottom: auto; max-width: calc(100% - 16px); }
+  #controls { --zone: min(40vw, calc(var(--vh) * 20)); }
   .side { gap: calc(var(--vh) * 2); }
   .row i { height: 48px; }
+  #status { top: calc(env(safe-area-inset-top) + 58px); max-width: 92%; }
+  .touch #status { top: calc(env(safe-area-inset-top) + 146px + 56.25vw); }
 }
-@media (max-width: 480px) { #bar button { padding: 12px 12px; font-size: 15px; } }
-@media (min-width: 1200px) { html, body { font-size: 22px; } button { min-height: 60px; } }
+/* En horizontal las esquinas son de los botones: los avisos van entre ellos. */
+@media (orientation: landscape) {
+  .touch #me { left: 50%; transform: translateX(-50%); }
+  .touch #wifi { right: calc(min(36vh, 24vw) + 28px); }
+  .touch #status { top: calc(env(safe-area-inset-top) + 58px); }
+}
+@media (max-width: 480px) {
+  #bar { display: flex; box-sizing: border-box; width: max-content; max-width: calc(100% - 16px); }
+  #bar button { width: 72px; font-size: 12px; }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  #pad { max-width: 40em; padding-top: 4vh; }
+  #ask { float: left; box-sizing: border-box; width: 46%; padding: 8vh 12px 0 0; }
+  #keys { margin-left: 48%; }
+  #keys button { min-height: 0; height: 20vh; }
+}
+@media (min-width: 1200px) {
+  html, body { font-size: 22px; }
+  #bar button { width: 128px; min-height: 84px; font-size: 18px; }
+  #bar svg { width: 34px; height: 34px; }
+  #home svg { width: 108px; height: 108px; }
+  #digits b { height: 74px; font-size: 38px; line-height: 70px; }
+  #keys button { min-height: 76px; font-size: 32px; }
+  #keys button.word { font-size: 22px; }
+}
 </style>
 </head>
 <body>
 <video id="video" muted autoplay playsinline webkit-playsinline disableremoteplayback></video>
-<div id="status" role="status">Conectando…</div>
-<button id="start">Activar sonido</button>
-<div id="bar">
-  <button id="play">Jugar</button>
-  <button id="mute" aria-pressed="false">Silenciar</button>
-  <button id="full">Pantalla completa</button>
-  <button id="stats" aria-pressed="false">Datos</button>
+<canvas id="screen" width="1280" height="720" hidden></canvas>
+<div id="me" hidden></div>
+<div id="wifi" role="status" hidden>Wifi lento</div>
+<div id="status" role="status" hidden></div>
+<div id="bar" hidden>
+  <button id="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10a5 5 0 0 1 5 5.4l-.4 3.4a2.4 2.4 0 0 1-4.3 1.1L15.5 15h-7l-1.8 1.9a2.4 2.4 0 0 1-4.3-1.1L2 12.4A5 5 0 0 1 7 7zM8 9.5v3M6.5 11h3M15.5 11h.01M17.5 11h.01"/></svg><span id="play-text">Jugar</span></button>
+  <button id="only" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM12 6v5M9.5 8.5h5M12 16.5h.01"/></svg>Solo mando</button>
+  <button id="mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="loud" d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18 7a7 7 0 0 1 0 10"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg><span id="mute-text">Sonido</span></button>
+  <button id="full"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>Pantalla</button>
+  <button id="stats" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-6M12 20V4M19 20v-10"/></svg>Datos</button>
 </div>
 <div id="controls" aria-hidden="true" hidden>
   <div class="side left">
@@ -101,15 +160,23 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     <div class="zone stick" data-stick="1"><i></i></div>
   </div>
 </div>
+<div id="home">
+  <div>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5H14"/><path class="wave" d="M3 12.5a6.5 6.5 0 0 1 6.5 6.5M3 16a3 3 0 0 1 3 3M3 19h.01"/></svg>
+    <h1>LiteCast</h1>
+    <p id="home-status" role="status">Conectando…</p>
+    <button id="start" class="main">Ver</button><button id="start-play">Jugar</button>
+  </div>
+</div>
 <div id="join" role="dialog" aria-modal="true" aria-labelledby="join-title" hidden>
-  <form>
-    <h1 id="join-title">Jugar como jugador 2</h1>
-    <p>Escribe el código de 4 cifras que aparece en la consola, en LiteCast.</p>
-    <input id="code" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-label="Código">
-    <p id="join-error" role="alert" hidden></p>
-    <button type="submit">Jugar</button>
-    <button type="button" id="join-cancel">Cancelar</button>
-  </form>
+  <div id="pad">
+    <div id="ask">
+      <h1 id="join-title">Tu código</h1>
+      <p id="join-text" role="status"></p>
+      <div id="digits" role="img" aria-label="Código"></div>
+    </div>
+    <div id="keys"></div>
+  </div>
 </div>
 <script>
 // Sin sintaxis moderna a propósito: tiene que funcionar en navegadores de TV antiguos.
@@ -117,11 +184,11 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
 (function () {
   'use strict';
 
-  var VIDEO = 1, AUDIO = 2, CONFIG = 3, ERROR = 5, FULL = 6, PLAYER = 7;
+  var VIDEO = 1, AUDIO = 2, CONFIG = 3, ERROR = 5, FULL = 6, PLAYER = 7, SCREEN = 8, CLOCK = 9;
   var HEADER = 16, TIMESCALE = 90000;
 
   function $(id) { return document.getElementById(id); }
-  var video = $('video'), statusBox = $('status'), startButton = $('start');
+  var video = $('video'), statusBox = $('status'), home = $('home');
 
   // ---------- H.264 -> MP4 fragmentado, que es lo que acepta Media Source ----------
 
@@ -202,17 +269,18 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
   // En iPhone solo existe ManagedMediaSource (iOS 17.1 o posterior).
   var Source = window.MediaSource || window.ManagedMediaSource || window.WebKitMediaSource;
 
-  var source, buffer, queue, sps, pps, shownDelay = 0;
+  var source, buffer, queue, sps, pps;
   var frameIndex, nextTicks, frameMs, lastStamp;  // Línea de tiempo del vídeo
-  var starts = [], arrivals = [], lastArrival = 0;  // De los últimos 256 fotogramas
-  var lags, rate, settledAt;
+  var starts = [], stamps = [], lastArrival = 0;  // De los últimos 256 fotogramas
+  var lags, rate, settledAt, firstFrameAt, keys;  // keys: cuándo empieza cada fotograma clave aún guardado
 
   function resetVideo() {
     var media = source = new Source();
     buffer = null; queue = []; sps = pps = null;
     frameIndex = nextTicks = lastStamp = 0; frameMs = 1000 / 30;
-    lags = []; rate = 1; settledAt = 0;
+    lags = []; rate = 1; settledAt = firstFrameAt = 0; keys = [];
     resetDelays();
+    resetClock();
     media.addEventListener('sourceopen', function () { if (media === source) openBuffer(); });
     var old = video.src;
     video.disableRemotePlayback = true;  // Obligatorio para ManagedMediaSource.
@@ -244,8 +312,10 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     if (!buffer || buffer.updating || source.readyState !== 'open') return;
     var ranges = buffer.buffered;
     try {
-      if (ranges.length && video.currentTime - ranges.start(0) > 20) {
-        buffer.remove(0, video.currentTime - 8);
+      // El navegador borra hasta el siguiente fotograma clave, así que tiene que ser uno que ya se haya visto.
+      while (keys.length > 1 && keys[1] < video.currentTime - 1) keys.shift();
+      if (ranges.length && keys[0] - ranges.start(0) > 5 && keys[0] < video.currentTime - 1) {
+        buffer.remove(0, keys[0]);
       } else if (queue.length) {
         buffer.appendBuffer(join(queue));
         queue = [];
@@ -273,19 +343,60 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     // El ritmo sale de la hora de cada fotograma: 30 o 60 por segundo, o menos si el juego no llega.
     if (gap > 5 && gap < 100) frameMs += (gap - frameMs) / Math.min(frameIndex, 16);
     lastStamp = stamp;
-    lastArrival = arrivals[frameIndex % 256] = performance.now();
+    lastArrival = performance.now();
+    firstFrameAt = firstFrameAt || lastArrival;
+    stamps[frameIndex % 256] = stamp;
     starts[frameIndex % 256] = nextTicks / TIMESCALE;
     // Línea de tiempo propia y continua: si el juego se detiene, el vídeo espera en vez de dejar huecos.
     var ticks = Math.round(frameMs * TIMESCALE / 1000);
-    queue.push(frameSegment(frameIndex++, nextTicks, ticks, nal, (nal[0] & 31) === 5));
+    var isKey = (nal[0] & 31) === 5;
+    if (isKey) keys.push(nextTicks / TIMESCALE);
+    queue.push(frameSegment(frameIndex++, nextTicks, ticks, nal, isKey));
     nextTicks += ticks;
     pump();
+  }
+
+  // ---------- Capturas de pantalla ----------
+
+  // Mientras la consola no graba (HOME, menús, algunos juegos) llegan capturas sueltas en vez de vídeo.
+  var screenCanvas = $('screen'), screenOn = false, screenNext = null, screenBusy = false, screenTimer;
+
+  function onScreen(data) {
+    clearTimeout(screenTimer);
+    screenOn = true;
+    screenNext = data;  // Si no da tiempo a mostrarlas todas, solo interesa la última.
+    if (!screenBusy) drawScreen();
+  }
+
+  function drawScreen() {
+    var image = new Image(), url = URL.createObjectURL(new Blob([screenNext], { type: 'image/jpeg' }));
+    function done(ok) {
+      URL.revokeObjectURL(url);
+      screenBusy = false;
+      if (ok && screenOn) {
+        screenCanvas.getContext('2d').drawImage(image, 0, 0, screenCanvas.width, screenCanvas.height);
+        screenCanvas.hidden = false;
+      }
+      if (screenNext && screenOn) drawScreen();
+    }
+    screenNext = null;
+    screenBusy = true;
+    image.onload = function () { done(true); };
+    image.onerror = function () { done(false); };
+    image.src = url;
+  }
+
+  // Vuelve el vídeo. La última captura se queda un momento, hasta que el reproductor tenga imagen nueva.
+  function endScreen() {
+    screenOn = false;
+    screenNext = null;
+    screenTimer = setTimeout(function () { screenCanvas.hidden = true; }, 250);
   }
 
   // ---------- Reserva ----------
 
   // Segundos de vídeo y sonido que se guardan para que los altibajos del wifi no corten la imagen.
-  // Es lo justo para los retrasos de los últimos 10 s: con buen wifi baja, con malo sube.
+  // Es lo justo para los retrasos de los últimos 30 s: con buen wifi baja, con malo sube.
   var MAX_RESERVE = 0.25;
   var reserve = 0.1, cushion = 0, delays, delaysSince;
 
@@ -301,14 +412,14 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     var d = delays[type];
     if (!d || Math.abs(delay - d.last) > 2000) d = delays[type] = { slots: [] };
     d.last = delay;
-    var slot = d.slots[second % 10];
-    if (!slot || slot.second !== second) slot = d.slots[second % 10] = { second: second, low: delay, high: delay };
+    var slot = d.slots[second % 30];
+    if (!slot || slot.second !== second) slot = d.slots[second % 30] = { second: second, low: delay, high: delay };
     slot.low = Math.min(slot.low, delay);
     slot.high = Math.max(slot.high, delay);
   }
 
   function variation(type) {
-    var d = delays[type], low = Infinity, highs = [], oldest = Math.floor(performance.now() / 1000) - 10;
+    var d = delays[type], low = Infinity, highs = [], oldest = Math.floor(performance.now() / 1000) - 30;
     if (!d) return 0;
     d.slots.forEach(function (slot) {
       if (slot.second <= oldest) return;
@@ -316,7 +427,7 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
       highs.push(slot.high);
     });
     highs.sort(function (a, b) { return b - a; });
-    // El segundo peor: un pico aislado no merece jugar 10 s con más retraso.
+    // El segundo peor: un pico aislado no merece jugar 30 s con más retraso.
     return highs.length > 1 ? (highs[1] - low) / 1000 : 0;
   }
 
@@ -325,6 +436,7 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
   }
 
   function updateReserve() {
+    cushion = Math.max(0, cushion - 0.00001);  // Se va quitando muy despacio, 6 ms por minuto, por si ya no hace falta.
     var target = Math.min(MAX_RESERVE, neededReserve() + cushion);
     reserve = target > reserve ? target : Math.max(target, reserve - 0.002);  // Sube de golpe y baja 20 ms por segundo.
   }
@@ -332,6 +444,7 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
   // Un corte que el wifi no explica: este dispositivo necesita más margen, y se le deja.
   function onStall() {
     var now = performance.now();
+    if (!settledAt || now - firstFrameAt < 5000) return;  // Al arrancar siempre se para un poco.
     if (now - settledAt < 2000 || now - lastArrival > frameMs * 1.5 || neededReserve() + cushion > reserve + 0.01) return;
     cushion = Math.min(0.15, cushion + 0.02);
   }
@@ -370,14 +483,70 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     if (p && p.catch) p.catch(function () { /* Sin permiso hasta que se toque la pantalla. */ });
   }
 
-  function trackDelay(now, frame) {
+  // ---------- Retraso real ----------
+
+  // La consola marca cada imagen y cada sonido con su hora. Sabiendo qué hora es allí, se sabe cuánto tarda de verdad
+  // en verse y oírse aquí. Se le pregunta cada segundo, y vale la respuesta más rápida de los últimos 20.
+  var clocks, asked, clockOffset, videoDelay, audioDelay, videoSeenAt;
+  var presented = 0, reported = 0, shownFps;  // Imágenes enseñadas: los avisos del navegador se saltan algunas, su cuenta no
+  var trip, shownAt, worstPause, arrivedAt, worstGap;  // Lo peor de cada segundo: sin imagen nueva, y sin recibir nada
+
+  function resetClock() {
+    clocks = []; asked = { number: 0, at: 0 };
+    clockOffset = null; videoDelay = audioDelay = videoSeenAt = 0;
+    trip = shownAt = worstPause = arrivedAt = worstGap = 0;
+    shownFps = null;
+  }
+
+  function askClock() {
+    asked = { number: asked.number + 1, at: performance.now() };
+    sendInput(ASK_CLOCK, asked.number);
+  }
+
+  function onClock(number, stamp) {
+    if (number !== asked.number) return;
+    var now = performance.now();
+    trip = now - asked.at;
+    clocks.push({ trip: trip, offset: stamp - (now - trip / 2) });
+    if (clocks.length > 20) clocks.shift();
+    clockOffset = clocks.reduce(function (a, b) { return b.trip <= a.trip ? b : a; }).offset;
+    if (clocks.length < 5) setTimeout(askClock, 100);
+  }
+
+  function consoleNow() { return performance.now() + clockOffset; }
+
+  function noteShown(time) {
+    if (clockOffset === null) return;
     for (var i = frameIndex - 1; i >= 0 && i > frameIndex - 256; i--) {
-      if (Math.abs(starts[i % 256] - frame.mediaTime) < 0.004) {
-        shownDelay = performance.now() - arrivals[i % 256];  // expectedDisplayTime usa otro reloj en Safari.
-        break;
-      }
+      if (starts[i % 256] > time + 0.004) continue;
+      var delay = consoleNow() - stamps[i % 256];
+      videoDelay = videoDelay && performance.now() - videoSeenAt < 1000 ? videoDelay + (delay - videoDelay) * 0.1 : delay;
+      videoSeenAt = performance.now();
+      return;
     }
+  }
+
+  function trackDelay(now, frame) {
+    var at = performance.now();
+    if (shownAt) worstPause = Math.max(worstPause, at - shownAt);
+    shownAt = at;
+    presented = frame.presentedFrames;
+    noteShown(frame.mediaTime);
     video.requestVideoFrameCallback(trackDelay);
+  }
+
+  function report() {
+    shownFps = presented ? Math.max(0, presented - reported) : null;
+    reported = presented;
+    if (clockOffset === null) return;
+    function whole(n) { return Math.max(0, Math.min(32767, Math.round(n))); }
+    var now = performance.now();  // Una pausa que aún no ha terminado también cuenta.
+    if (document.hidden) shownAt = worstPause = 0;
+    if (shownAt) worstPause = Math.max(worstPause, now - shownAt);
+    if (arrivedAt) worstGap = Math.max(worstGap, now - arrivedAt);
+    sendInput(REPORT, whole(worstGap) + whole(trip) * 65536, [whole(audioDelay), whole(reserve * 1000), shownFps === null ? frames : shownFps, whole(worstPause)],
+      whole(videoDelay));
+    worstPause = worstGap = 0;
   }
 
   // ---------- Sonido ----------
@@ -396,10 +565,17 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     if (audio.state !== 'running') audio.resume();
   }
 
-  function onAudio(data, offset) {
+  function onAudio(data, offset, stamp) {
     if (!audio || audio.state !== 'running') return;
-    var now = audio.currentTime;
-    if (playAt < now + 0.01) playAt = now + reserve;    // Se agotó: rehacer la reserva.
+    var now = audio.currentTime, latency = audio.outputLatency || audio.baseLatency || 0, speed = 1;
+    if (clockOffset !== null && performance.now() - videoSeenAt < 1000) {
+      // Cuándo tiene que sonar para ir a la vez que la imagen, sin quedarse por debajo de lo que varía el wifi.
+      var together = now + (videoDelay - (consoleNow() - stamp)) / 1000 - latency;
+      var due = Math.max(together, now + 0.02);
+      if (playAt < now + 0.005 || playAt < due - 0.12) playAt = Math.max(due, now + 0.03);  // Se agotó, o va adelantado
+      else if (playAt > due + 0.12) return;             // Va muy atrasado: descartar hasta alcanzar a la imagen.
+      else speed = 1 + Math.max(-0.01, Math.min(0.01, (playAt - due) / 2));  // Un 1 % no se nota y corrige 10 ms por segundo.
+    } else if (playAt < now + 0.01) playAt = now + reserve;    // Se agotó: rehacer la reserva.
     else if (playAt > now + reserve + 0.1) return;      // Se acumuló: descartar para no ir a destiempo.
     var pcm = new Int16Array(data, offset), count = pcm.length >> 1;
     var clip = audio.createBuffer(2, count, 48000);
@@ -411,8 +587,10 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     var node = audio.createBufferSource();
     node.buffer = clip;
     node.connect(gain);
+    node.playbackRate.value = speed;
     node.start(playAt);
-    playAt += count / 48000;
+    if (clockOffset !== null) audioDelay = consoleNow() - stamp + (playAt - now + latency) * 1000;
+    playAt += count / 48000 / speed;
   }
 
   // ---------- Conexión ----------
@@ -430,10 +608,12 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
       if (ws !== socket) return;
       connected = true;
       problem = null;
-      if (playing) sendInput(JOIN);  // Tras un corte, la consola guarda el mando un minuto.
+      askClock();
+      if (onlyPad) sendInput(MEDIA, 0, null, 0);
+      if (playing) askToPlay();  // Tras un corte, la consola guarda el mando un minuto.
     };
     ws.onmessage = function (event) { if (ws === socket) onMessage(event.data); };
-    ws.onclose = function () { if (ws === socket) reconnect('Sin conexión con la consola'); };
+    ws.onclose = function () { if (ws === socket) reconnect('Sin conexión'); };
   }
 
   function closeSocket() {
@@ -447,6 +627,7 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     if (stopped) return;
     closeSocket();
     problem = why + '. Reintentando…';
+    rough = [];
     clearTimeout(retry);
     retry = setTimeout(connect, 1500);
     render();
@@ -456,7 +637,9 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     stopped = true;
     closeSocket();
     problem = why;
-    startButton.hidden = true;
+    home.hidden = false;
+    $('bar').hidden = true;
+    $('start').hidden = $('start-play').hidden = true;
     render();
   }
 
@@ -466,45 +649,64 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     var stamp = (view.getUint32(12, true) * 4294967296 + view.getUint32(8, true)) / 1000;
     if (type === VIDEO || type === AUDIO) noteDelay(type, stamp);
     if (type === VIDEO) {
+      if (arrivedAt) worstGap = Math.max(worstGap, performance.now() - arrivedAt);
+      arrivedAt = performance.now();
       frames++;
       bytes += data.byteLength;
       if (problem) { problem = null; render(); }
+      if (screenOn) endScreen();
       onFrame(new Uint8Array(data, HEADER), stamp);
+    } else if (type === SCREEN) {
+      frames++;
+      bytes += data.byteLength;
+      if (problem) { problem = null; render(); }
+      onScreen(new Uint8Array(data, HEADER));
     } else if (type === AUDIO) {
-      onAudio(data, HEADER);
+      onAudio(data, HEADER, stamp);
+    } else if (type === CLOCK) {
+      onClock(view.getUint32(HEADER, true), stamp);
     } else if (type === CONFIG) {
       onConfig(new Uint8Array(data, HEADER));
     } else if (type === ERROR) {
-      problem = 'La consola no pudo capturar (error 0x' + view.getUint32(HEADER + 4, true).toString(16) + ')';
+      problem = 'Sin imagen. Abre un juego (0x' + view.getUint32(HEADER + 4, true).toString(16) + ')';
     } else if (type === FULL) {
-      fatal('Ya hay demasiados dispositivos viendo esta consola. Cierra uno y recarga la página.');
+      fatal('Demasiados dispositivos. Cierra uno y recarga.');
     } else if (type === PLAYER) {
-      onPlayer(view.getUint32(HEADER, true), view.getUint32(HEADER + 4, true));
+      onPlayer(view.getUint32(HEADER, true), view.getUint32(HEADER + 4, true), view.getUint32(HEADER + 8, true));
     }
   }
 
   // ---------- Jugar ----------
 
-  var JOIN = 1, STATE = 2, LEAVE = 3;
+  var JOIN = 1, STATE = 2, LEAVE = 3, MEDIA = 4, ASK_CLOCK = 5, REPORT = 6;
   var STARTING = 0, READY = 1, BAD_CODE = 2, TOO_MANY = 3, BUSY = 4, WAITING = 5;
   // Botones del mando en su orden habitual en los navegadores (por posición: el de abajo es B) y sus bits en la consola.
   var PAD_BITS = [1, 0, 3, 2, 6, 7, 8, 9, 11, 10, 4, 5, 13, 15, 12, 14];
 
+  // Con este número la consola reconoce al dispositivo y le devuelve su puesto tras un corte o al recargar la página.
+  var device = Math.floor(Math.random() * 4294967295) + 1;
+  try {
+    device = +sessionStorage.getItem('dispositivo') || device;
+    sessionStorage.setItem('dispositivo', device);
+  } catch (e) { /* Navegación privada: valdrá hasta que se cierre la página. */ }
+
+  var onlyPad = false;  // Solo mando: ni imagen ni sonido, para quien ya ve la consola o la TV
   var playing = false, wasReady = false, code = null, padMessage = null, padTimer;
   var touchDevice = 'ontouchstart' in window && navigator.maxTouchPoints > 0;
-  var hasGamepad = false, touchButtons = 0, touchSticks = [[0, 0], [0, 0]], lastState = '', lastSent = 0;
+  var hasGamepad = false, touchButtons = 0, touchSticks = [[0, 0], [0, 0]], lastState = '', lastSent = 0, repeats = 0;
 
-  // El QR de la consola trae el código en la dirección. Entrar solo a mirar no crea ningún mando.
-  if (/^#\d{4}$/.test(location.hash)) {
-    code = +location.hash.slice(1);
+  // El código llega en la dirección, desde el QR o la página de GitHub, y se recuerda. Entrar solo a mirar no crea ningún mando.
+  try { code = localStorage.getItem('codigo'); } catch (e) { /* Navegación privada: se pide cada vez. */ }
+  if (/^#\d{8}$/.test(location.hash)) {
+    code = location.hash.slice(1);
     if (history.replaceState) history.replaceState(null, '', location.pathname);
   }
 
-  function sendInput(type, buttons, axes) {
+  function sendInput(type, buttons, axes, value) {
     if (!socket || socket.readyState !== 1) return;
     var view = new DataView(new ArrayBuffer(16));
     view.setUint16(0, type, true);
-    view.setUint16(2, type === JOIN ? code : 0, true);
+    view.setUint16(2, value || 0, true);
     view.setUint32(4, buttons || 0, true);
     for (var i = 0; axes && i < 4; i++) view.setInt16(8 + i * 2, axes[i], true);
     socket.send(view.buffer);
@@ -517,28 +719,77 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     render();
   }
 
+  function setOnlyPad(on) {
+    if (on !== onlyPad) sendInput(MEDIA, 0, null, on ? 0 : 1);
+    onlyPad = on;
+    $('only').setAttribute('aria-pressed', on);
+    $('mute').hidden = on;
+    layoutControls();
+    render();
+  }
+
+  // No cabe en un campo de 16 bits: la mitad alta va en el primer eje.
+  function askToPlay() { sendInput(JOIN, device, [code >>> 16 << 16 >> 16, 0, 0, 0], code & 65535); }
+
+  function remember(value) {
+    code = value;
+    try { value ? localStorage.setItem('codigo', value) : localStorage.removeItem('codigo'); } catch (e) { /* Navegación privada */ }
+  }
+
   function setPlaying(on) {
     playing = on;
     wasReady = false;
-    $('play').textContent = on ? 'Dejar de jugar' : 'Jugar';
+    $('only').hidden = !on;
+    if (!on) setOnlyPad(false);
+    $('play-text').textContent = on ? 'Salir' : 'Jugar';
+    $('play').className = on ? 'on' : '';
+    if (!on) $('me').hidden = true;
     layoutControls();
   }
 
-  function askCode(error) {
-    $('join').hidden = false;
-    $('join-error').hidden = !error;
-    $('join-error').textContent = error || '';
-    $('code').value = '';
-    $('code').focus();
+  var typed = '';
+
+  function showDigits() {
+    var html = '', i;
+    for (i = 0; i < 8; i++) html += '<b class="' + (i === 3 ? 'half ' : '') + (i === typed.length ? 'now' : '') + '">' + (typed.charAt(i) || '&nbsp;') + '</b>';
+    $('digits').innerHTML = html;
+    $('digits').setAttribute('aria-label', 'Código: ' + (typed.split('').join(' ') || 'vacío'));
   }
+
+  function askCode(error) {
+    typed = '';
+    $('join').hidden = false;
+    $('join-text').textContent = error || 'Los 8 números de la consola';
+    $('join-text').className = error ? 'error' : '';
+    showDigits();
+  }
+
+  function pressKey(key) {
+    if (key === 'Cerrar') { $('join').hidden = true; return; }
+    typed = key === 'Borrar' ? typed.slice(0, -1) : typed + key;
+    showDigits();
+    if (typed.length < 8) return;
+    code = typed;
+    $('join').hidden = true;
+    startPlaying();
+  }
+
+  // Botones en vez de una casilla: así no sale el teclado de la TV.
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Borrar', '0', 'Cerrar'].forEach(function (key) {
+    var button = document.createElement('button');
+    button.textContent = key;
+    if (key.length > 1) button.className = 'word';
+    button.onclick = function () { pressKey(key); };
+    $('keys').appendChild(button);
+  });
 
   function startPlaying() {
     openAudio();
     play();
-    startButton.hidden = true;
-    say('Preparando el mando…');
+    enter();
+    say('Conectando el mando…');
     setPlaying(true);
-    sendInput(JOIN);
+    askToPlay();
     wake();
   }
 
@@ -548,28 +799,35 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     say(message || null, 8);
   }
 
-  function onPlayer(status, error) {
+  function onPlayer(status, error, number) {
     if (!playing) return;
     if (status === STARTING) {
-      say('Preparando el mando…');
+      say('Conectando el mando…');
     } else if (status === READY && wasReady) {
       say('Mando conectado.', 3);
     } else if (status === READY) {
       wasReady = true;
-      say(touchDevice || hasGamepad ? 'Eres el jugador 2. Abre ahora el juego. Si ya estaba abierto, ciérralo y ábrelo otra vez.'
-        : 'Conecta un mando a este dispositivo y pulsa un botón.', 9);
+      remember(code);
+      // El mismo color que tiene su mando en la consola
+      $('me').textContent = 'Jugador ' + number;
+      $('me').className = 'p' + number;
+      $('me').hidden = false;
+      say(touchDevice || hasGamepad ? '¡Listo! Si no apareces, reabre el juego.' : 'Conecta un mando y pulsa un botón.', 6);
+    } else if (status === WAITING && error) {
+      say('Elige un modo de varios jugadores y pulsa un botón aquí.');
     } else if (status === WAITING) {
-      say('La consola está eligiendo mandos. Pulsa un botón en ella y después otro aquí.');
+      say('Pulsa L + R en la consola y luego aquí.');
     } else if (status === BAD_CODE) {
       setPlaying(false);
       say(null);
-      code = null;
-      askCode('Ese código no es correcto. Mira el que aparece ahora en la consola.');
+      remember(null);
+      askCode('Código incorrecto. Míralo otra vez.');
     } else {
+      var had = wasReady;
       setPlaying(false);
-      say(status === TOO_MANY ? 'Demasiados códigos incorrectos. Espera un minuto.'
-        : status === BUSY ? 'Ya hay otro dispositivo jugando como jugador 2.'
-        : 'La consola no pudo crear el mando (error 0x' + error.toString(16) + ').', 12);
+      say(status === TOO_MANY ? 'Demasiados intentos. Espera unos minutos.'
+        : status === BUSY ? (had ? 'Otro dispositivo tiene tu puesto.' : 'No quedan puestos libres.')
+        : 'No se pudo crear el mando (0x' + error.toString(16) + ').', 12);
     }
   }
 
@@ -578,7 +836,7 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     var show = playing && touchDevice && !hasGamepad;
     $('controls').hidden = !show;
     if (!show) { touchButtons = 0; touchSticks = [[0, 0], [0, 0]]; }
-    document.documentElement.className = show ? 'touch' : '';
+    document.documentElement.className = (show ? 'touch' : '') + (onlyPad ? ' only' : '');
     // En iPhone la pantalla completa es la del vídeo, que taparía los botones.
     var root = document.documentElement;
     $('full').hidden = show && !(root.requestFullscreen || root.webkitRequestFullscreen);
@@ -614,7 +872,10 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
   function sendState(buttons, axes) {
     axes = axes.map(function (v) { return Math.round(limit(v) * 32767); });
     var state = buttons + ',' + axes, now = Date.now();
-    if (state === lastState && now - lastSent < 200) return;
+    // Cada cambio se repite tres veces seguidas: si el wifi pierde el primero, el siguiente hace que se recupere antes.
+    if (state !== lastState) repeats = 3;
+    else if (repeats > 0) repeats--;
+    else if (now - lastSent < 100) return;
     lastState = state;
     lastSent = now;
     sendInput(STATE, buttons, axes);
@@ -665,15 +926,12 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     else if (code === null) askCode();
     else startPlaying();
   };
-  $('join-cancel').onclick = function () { $('join').hidden = true; };
-  $('join').querySelector('form').onsubmit = function (event) {
-    event.preventDefault();
-    if (!/^\d{4}$/.test($('code').value)) { askCode('El código tiene 4 cifras.'); return; }
-    code = +$('code').value;
-    $('code').blur();
-    $('join').hidden = true;
-    startPlaying();
-  };
+  $('start-play').onclick = $('play').onclick;
+  if (code !== null && touchDevice) {  // Un móvil con el código: lo normal es jugar.
+    $('start').className = '';
+    $('start-play').className = 'main';
+  }
+  $('only').onclick = function () { setOnlyPad(!onlyPad); };
   window.addEventListener('blur', function () { if (playing) { touchButtons = 0; sendState(0, [0, 0, 0, 0]); } });
   setInterval(pollInput, 8);
 
@@ -682,20 +940,41 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
   function render() {
     var message = problem;
     if (!message) message = padMessage;
-    if (!message && connected && !frames) message = 'Conectado. Abre un juego que permita grabar vídeo.';
+    if (!message && onlyPad) message = 'Mira el juego en la consola o en la TV.';
+    if (!message && connected && !frames) message = 'Esperando imagen…';
     if (!message && showStats) {
-      message = frames + ' fps · ' + (bytes * 8 / 1e6).toFixed(1) + ' Mbps';
-      if (shownDelay) message += ' · ' + Math.round(shownDelay) + ' ms de retraso aquí';
-      message += ' · reserva ' + Math.round(reserve * 1000) + ' ms';
+      message = (shownFps === null ? frames : shownFps) + ' fps · ' + (bytes * 8 / 1e6).toFixed(1) + ' Mbps';
+      if (!screenOn && videoDelay) message += ' · ' + Math.round(videoDelay) + ' ms';
     }
+    $('home-status').textContent = message || 'Conectado';
     statusBox.textContent = message || '';
-    statusBox.hidden = !message;
+    statusBox.hidden = !message || !home.hidden;
+  }
+
+  // Avisa cuando es el wifi lo que para la imagen: dos silencios de un cuarto de segundo en los últimos quince.
+  var rough = [];
+  function checkWifi() {
+    var gap = arrivedAt ? Math.max(worstGap, performance.now() - arrivedAt) : 0;
+    rough.push(connected && !screenOn && !onlyPad && !document.hidden && gap > 250 ? 1 : 0);
+    if (rough.length > 15) rough.shift();
+    $('wifi').hidden = rough.join('').replace(/0/g, '').length < 2;
   }
 
   function everySecond() {
     if (connected && Date.now() - lastMessage > 5000) reconnect('La consola no responde');
+    checkWifi();
+    if (connected) {
+      if (!video.requestVideoFrameCallback) noteShown(video.currentTime);
+      report();
+      askClock();
+    }
     render();
     frames = bytes = 0;
+  }
+
+  function enter() {
+    home.hidden = true;
+    $('bar').hidden = false;
   }
 
   function toggleFullscreen() {
@@ -715,7 +994,8 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
   function toggleMute() {
     muted = !muted;
     if (gain) gain.gain.value = muted ? 0 : 1;
-    $('mute').setAttribute('aria-pressed', muted);
+    $('mute').className = muted ? 'muted' : '';
+    $('mute-text').textContent = muted ? 'Sin sonido' : 'Sonido';
   }
 
   function toggleStats() {
@@ -729,13 +1009,13 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
     document.body.className = '';
     clearTimeout(idleTimer);
     idleTimer = setTimeout(function () {
-      if (!startButton.hidden) return;
+      if (!home.hidden) return;
       document.body.className = 'idle';
       if (document.activeElement) document.activeElement.blur();
     }, 3000);
   }
 
-  startButton.onclick = function () { openAudio(); play(); startButton.hidden = true; wake(); };
+  $('start').onclick = function () { openAudio(); play(); enter(); render(); wake(); };
   $('mute').onclick = toggleMute;
   $('full').onclick = toggleFullscreen;
   $('stats').onclick = toggleStats;
@@ -743,23 +1023,33 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
 
   // Mando de la TV: las flechas eligen botón y OK lo pulsa.
   document.addEventListener('keydown', function (event) {
+    var key = event.keyCode;
     if (!$('join').hidden) {
-      var fields = [$('code'), $('join').querySelector('[type=submit]'), $('join-cancel')];
-      var move = { 38: -1, 40: 1 }[event.keyCode];
-      if (event.keyCode === 27) $('join').hidden = true;
-      else if (move) fields[(fields.indexOf(document.activeElement) + move + 3) % 3].focus();
+      var keys = [].slice.call($('keys').children), now = keys.indexOf(document.activeElement);
+      var number = key >= 48 && key <= 57 ? key - 48 : key >= 96 && key <= 105 ? key - 96 : -1;
+      var move = { 37: -1, 38: -3, 39: 1, 40: 3 }[key];
+      if (number >= 0) pressKey(String(number));
+      else if (key === 8) pressKey('Borrar');
+      else if (key === 27) pressKey('Cerrar');
+      else if (move) (keys[now < 0 ? 0 : now + move] || keys[now]).focus();
+      else return;
+      event.preventDefault();
       return;
     }
     var wasIdle = document.body.className === 'idle';
     wake();
     var step = { 37: -1, 39: 1 }[event.keyCode];
-    if (event.keyCode === 13 && !startButton.hidden) startButton.click();
-    else if (event.keyCode === 70) toggleFullscreen();  // F
+    if (!home.hidden) {
+      var first = $('start').className ? $('start') : $('start-play'), other = first === $('start') ? $('start-play') : $('start');
+      var chosen = document.activeElement === first || document.activeElement === other;
+      if (key === 13 && !chosen) first.click();
+      else if (key >= 37 && key <= 40) (document.activeElement === first ? other : first).focus();
+    } else if (event.keyCode === 70) toggleFullscreen();  // F
     else if (event.keyCode === 77) toggleMute();  // M
     else if (step || wasIdle) {
-      if (!startButton.hidden) { startButton.focus(); return; }
-      var buttons = [$('play'), $('mute'), $('full'), $('stats')], at = buttons.indexOf(document.activeElement);
-      buttons[at < 0 ? 2 : (at + (step || 0) + 4) % 4].focus();
+      var buttons = [$('play'), $('only'), $('mute'), $('full'), $('stats')].filter(function (b) { return !b.hidden; });
+      var at = buttons.indexOf(document.activeElement), count = buttons.length;
+      buttons[at < 0 ? count - 2 : (at + (step || 0) + count) % count].focus();
       event.preventDefault();
     }
   });
@@ -783,11 +1073,11 @@ button:focus { outline: 3px solid #fff; outline-offset: 2px; }
   });
 
   video.addEventListener('waiting', onStall);
-  video.addEventListener('error', function () { if (socket) reconnect('El vídeo se interrumpió'); });
+  video.addEventListener('error', function () { if (socket) reconnect('Imagen cortada'); });
   if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(trackDelay);
 
   if (!Source || !window.WebSocket) {
-    fatal('Este navegador no puede mostrar el vídeo. Prueba con otro, o duplica la pantalla de un móvil en la TV.');
+    fatal('Este navegador no sirve. Prueba con otro.');
     return;
   }
   setInterval(chase, 100);

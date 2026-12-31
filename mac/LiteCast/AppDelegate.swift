@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private let audio = AudioPlayer()
     private let assembler = H264Assembler()  // Solo se usa en la cola del cliente.
     private var client: StreamClient?
+    private var showingScreen = false  // Solo se usa en la cola del cliente.
     private var awake: NSObjectProtocol?
     private var ticker: Timer?
     private var showStats = UserDefaults.standard.bool(forKey: statsKey)
@@ -93,6 +94,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             _ = assembler.push(data, timestampMicros: 0)
         case .packet(.video(let data, let ts)):
             if let sample = assembler.push(data, timestampMicros: ts) { video.show(sample) }
+            if showingScreen { video.show(screen: nil) }
+            showingScreen = false
+            countersLock.withLock { frames += 1; bytes += data.count; problem = nil }
+        case .packet(.screen(let data)):
+            video.show(screen: data)
+            showingScreen = true
             countersLock.withLock { frames += 1; bytes += data.count; problem = nil }
         case .packet(.audio(let data, _)):
             audio.ring.write(data)
@@ -114,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         var text = problem
         if text == nil, connected, frames == 0 {
-            text = "Conectado. Abre un juego que permita grabar vídeo."
+            text = "Conectado. Esperando la imagen de la consola…"
         }
         if text == nil, showStats {
             text = String(format: "%d fps · %.1f Mbps · audio en cola %d ms",

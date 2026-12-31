@@ -1,13 +1,14 @@
 # LiteCast
 
 Muestra en cualquier pantalla lo que juegas en una Nintendo Switch con custom firmware (Atmosphère): Lite, original u OLED.
-Desde un móvil también se puede jugar como jugador 2.
+Otras personas pueden jugar a la vez desde sus móviles, como mandos de la consola.
 La consola sirve una página web en tu red, así que en la TV, el móvil o el ordenador no hay que instalar nada.
 
-> **Estado: primeras pruebas en una consola real.** En una Switch Lite, el juego ya reconoce al móvil como segundo jugador.
-> Con la 0.5.2, los dos mandos siguen conectados tras aceptar en la pantalla de elegir mandos. Lo nuevo de la 0.6 (envío por separado,
-> reserva ajustable y 60 fps) va mejor, aunque a 60 fps la grabadora de la consola dio 46,8 de media. El código de 8 números de la
-> 0.7 está probado solo contra una consola simulada.
+> **Estado: en pruebas en una consola real (Switch Lite).** El juego reconoce al móvil como segundo jugador.
+> Desde la 0.9, LiteCast captura y codifica la imagen por su cuenta, sin la grabadora de la consola. En esa consola, con un menú en
+> pantalla y cuatro receptores a la vez, da 60 imágenes por segundo sin saltos; en una carrera de Mario Kart 8, 59,8 de media, y en HOME, 60.
+> El sonido del juego también se captura sin la grabadora desde la 0.9.1, y en esa carrera llegó sin cortes.
+> Retraso medido con la 0.9.2 en esa consola, con el navegador de un Mac: unas 55 milésimas en la imagen y 60 en el sonido. Varios jugadores a la vez solo están probados contra una consola simulada.
 
 ## Instalar en la consola
 
@@ -24,7 +25,7 @@ La consola sirve una página web en tu red, así que en la TV, el móvil o el or
 unzip -o dist/LiteCast-switch.zip -d "/Volumes/NOMBRE"
 ```
 
-Si tienes SysDVR, desactívalo: los dos usan el mismo servicio de captura.
+Si tienes SysDVR, desactívalo para que no compitan por la consola.
 
 Para desinstalar, borra `atmosphere/contents/00FF00004C434153`, `switch/LiteCast.nro` y `switch/.packages/LiteCast`.
 
@@ -35,16 +36,10 @@ Es un archivo de texto (`switch/.packages/LiteCast/package.ini`) que dibuja el p
 
 Lo que apagues ahí o en la app vuelve a encenderse al reiniciar la consola.
 
-### 60 fps (experimental)
+### Si activaste «Grabar a 60 fps»
 
-En Ultrahand, **LiteCast → Grabar a 60 fps**, y reinicia la consola. Viene apagado. Cambia el ajuste del grabador de la propia consola
-en `atmosphere/config/system_settings.ini`, y antes guarda una copia en `config/litecast/system_settings.copia.ini`.
-
-- Solo se nota en juegos que ya van a 60. Está sin confirmar en firmware 23.6.0.
-- Según quienes lo usan [con SysDVR](https://github.com/exelix11/SysDVR/issues/147), suele necesitar overclock, puede bajar el rendimiento
-  de los juegos y acorta los clips del botón de captura a unos 15 segundos.
-- Para saber si funciona, pulsa **Datos** en la página, o busca `video:` en el registro.
-- Para deshacerlo, apágalo ahí y reinicia. Si la consola no arrancara, pon la copia en su sitio desde el ordenador.
+LiteCast ya no usa la grabadora de la consola, así que ese ajuste solo gasta. Si lo tienes puesto, Ultrahand enseña
+**LiteCast → Quitar los 60 fps de la grabadora**: púlsalo y reinicia la consola.
 
 ## Ver la imagen
 
@@ -58,13 +53,18 @@ Con el dispositivo en el mismo wifi que la consola. Hasta 4 a la vez.
 
 ### El código de 8 números
 
+Es el único que hay: sirve para ver y para jugar.
+
 - **Cada consola de la casa tiene el suyo,** así que también sirve para elegir a cuál conectarse.
 - **Lleva dentro la dirección de la consola en tu red.** La página la calcula en tu propio dispositivo y no la envía a ningún
   servidor. La última cifra comprueba las demás, para avisar si te equivocas.
-- **No es una contraseña:** dice dónde está la consola, no quién puede verla. Para jugar sigue haciendo falta el de 4 cifras.
+- **Da permiso para jugar.** Lleva también una clave que inventa la consola. Es corta: evita que alguien de tu wifi entre a jugar por
+  descuido, pero no es una contraseña segura. Tras cinco intentos fallidos hay que esperar, cada vez más.
+- **Es siempre el mismo,** aunque reinicies. Para cambiarlo, pulsa **Y** en la app LiteCast de la consola.
 - **Solo funciona en el mismo wifi.** Desde fuera de casa no conecta.
 - **Cambia si el router da otra IP a la consola.** Se evita reservándole una IP fija en el router.
-- No hay código en redes `10.128.x.x` a `10.255.x.x`, raras en casas; ahí se usa la IP.
+- En redes `172.16.x.x` a `172.31.x.x` y `10.1.x.x` a `10.16.x.x` solo cabe la dirección, sin clave.
+- En redes `10.17.x.x` a `10.255.x.x`, raras en casas, el código solo sirve para jugar; para entrar se usa la IP.
 
 | Dispositivo | Cómo |
 |---|---|
@@ -76,39 +76,45 @@ Con el dispositivo en el mismo wifi que la consola. Hasta 4 a la vez.
 | Apple TV, Chromecast | No tienen navegador: duplica la pantalla de un móvil u ordenador (añade retraso) |
 | Mac, menor retraso | App nativa `dist/LiteCast.app` |
 
-## Jugar como jugador 2
+## Jugar a distancia
 
-Vale cualquier dispositivo que esté viendo la página, con un mando conectado a él (por Bluetooth o cable) o, en móviles y
-tabletas, con los botones que aparecen en pantalla. Necesita firmware 7.0.0 o posterior.
+La consola es siempre la principal: el juego corre en ella y sus controles son el jugador 1. Hasta **tres dispositivos** más
+pueden conectarse a la vez como jugadores 2, 3 y 4. Vale cualquiera que esté viendo la página, con un mando conectado a él (por
+Bluetooth o cable) o, en móviles y tabletas, con los botones que aparecen en pantalla. Necesita firmware 7.0.0 o posterior.
 
 1. Cierra el juego en la consola. Si usas PhantomCtrl, SysDVR u OQB Remote Play, apágalos.
-2. En el móvil, escanea el QR de la app LiteCast y pulsa **Jugar**. Si entraste escribiendo la dirección, te pedirá el
-   código de 4 cifras que muestran la app y Ultrahand; cambia cada vez que arranca la transmisión.
-3. Cuando ponga «Eres el jugador 2», abre el juego y elige dos jugadores.
+2. En cada móvil, escanea el QR de la app LiteCast y pulsa **Jugar**. Si entraste con la IP, te pedirá el
+   código de 8 números la primera vez; después lo recuerda.
+3. Cada uno verá qué jugador es. Cuando estéis todos, abre el juego y elige cuántos jugáis.
 
-- **La consola y el móvil juegan a la vez.** Los controles de la propia consola pasan a ser el jugador 1.
+- **Solo mando:** si ya ves la consola o la TV, pulsa este botón. El dispositivo deja de recibir imagen y sonido, y solo manda
+  los botones: es la forma con menos retraso, y deja más wifi para los demás.
 - **Si aparece la pantalla de elegir mandos** (la abren algunos juegos, o «Cambiar modo de sujeción»), pulsa L y R primero en la
-  consola y después en el móvil, y acepta. El orden decide quién es el jugador 1.
-- **Si se corta el wifi,** se sueltan los botones y el puesto se guarda un minuto.
-- **Al dejar de jugar** se quitan los dos mandos virtuales, y el juego puede pedirte que vuelvas a conectar los controles.
-- La imagen del móvil llega con algo de retraso, según el wifi: la página guarda solo la reserva que necesita para no cortarse.
-  Para juegos rápidos, mira la pantalla de la consola y usa el móvil solo como mando.
-- Juega un dispositivo a la vez, y no puede usar HOME ni capturar pantalla.
+  consola y después en cada móvil, y acepta. El orden decide el número de cada jugador.
+- El número que ve cada uno cuenta con una sola persona en la consola. Si hay más mandos conectados a ella, en el juego será
+  más alto.
+- **Si se corta el wifi,** se sueltan los botones de ese jugador y su puesto se guarda un minuto. Los demás siguen jugando.
+- **Al irse el último** se quitan los mandos virtuales, y el juego puede pedirte que vuelvas a conectar los controles.
+- La imagen llega siempre con algo de retraso, según el wifi: la página guarda solo la reserva que necesita para no cortarse.
+- Nadie a distancia puede usar HOME ni capturar pantalla.
 - En iPhone, añade la página a la pantalla de inicio para verla sin las barras de Safari.
+- Todo va por el wifi de casa: desde otra red no se puede entrar.
 
 Teclas en la página: `F` pantalla completa, `M` silenciar. Con el mando de la TV, flechas y OK.
 
 ## Límites
 
-- 1280×720 a 30 fps, o a 60 si lo activas: es lo que da el grabador de la propia consola.
+- Imagen a 1280×720 y hasta 60 fps, en HOME, los menús y los juegos. La calidad baja sola si la red no da abasto.
+- Al despertar la consola, la imagen tarda un par de segundos en volver.
+- El sonido es el del juego: en HOME no se oye nada.
 - Un dispositivo con mal wifi pierde imágenes él solo; los demás no lo notan.
-- Solo se ve el juego, y solo si permite grabar vídeo. El menú HOME no se transmite.
 - Cualquiera en tu wifi puede ver la imagen, aunque para jugar hace falta el código: no lo uses en redes públicas.
 - Usar custom firmware puede acabar en baneo de los servicios online de Nintendo.
 
 ## Si algo falla
 
 La consola escribe lo que ocurre en `/config/litecast/log.txt`, en la microSD. El del arranque anterior queda en `log-anterior.txt`.
+Las últimas líneas se leen también por wifi, en `http://IP/registro`.
 
 ## Desarrollo
 
@@ -120,8 +126,8 @@ La consola escribe lo que ocurre en `/config/litecast/log.txt`, en la microSD. E
 | `docs/` | La página que pide ese código, para GitHub Pages |
 | `console/pads/` | Cuándo se conecta y se recupera cada mando virtual. Las llamadas al sistema están en `source/pads_nx.c` |
 | `console/video/` | Cabecera H.264 de baja latencia |
-| `console/encoder/` | Codificador propio, en pruebas: aún no lo usa el módulo. `third_party/` son las descripciones del chip que publica NVIDIA |
-| `console-test/` | `LiteCast-Prueba.nro`: prueba ese codificador en la consola y guarda un informe en `/config/litecast/prueba` |
+| `console/encoder/` | Captura de la pantalla y codificador propios, y control de calidad (`enc_rate.c`). `third_party/` son las descripciones del chip que publica NVIDIA |
+| `console-test/` | `LiteCast-Prueba.nro`: banco de pruebas de la captura y el codificador; se actualiza por wifi mientras está abierta y guarda un informe en `/config/litecast/prueba`. También instala LiteCast por wifi |
 | `console-app/` | App del menú homebrew. `qr.c` genera el QR |
 | `console-ultrahand/` | Paquete de Ultrahand |
 | `mac/` | App nativa, consola simulada (`litecast-sim`) y medidor (`litecast-probe`) |
@@ -129,9 +135,15 @@ La consola escribe lo que ocurre en `/config/litecast/log.txt`, en la microSD. E
 ```bash
 ./scripts/build-console.sh   # dist/LiteCast-switch.zip (necesita devkitPro con switch-dev)
 ./scripts/build-test.sh      # dist/prueba/switch/LiteCast-Prueba.nro
+./scripts/run-test.py IP CLAVE   # con la app abierta en la consola: le manda la versión nueva por wifi y recoge los resultados
+./scripts/run-test.py IP CLAVE --instalar   # instala el LiteCast de dist/sd en la consola, sin sacar la microSD
+./scripts/run-test.py IP CLAVE --retraso    # dibuja una cuadrícula numerada en la consola, para medir cuánto tarda en llegar
+./scripts/pad.py IP CODIGO "a, espera:1, abajo"   # pulsa botones como un jugador a distancia (sin HOME)
+./scripts/phone-test.py IP CODIGO   # qué se le traba a cada dispositivo, con tres calidades de imagen
+./scripts/watch-delay.py IP 30   # retraso real de cada dispositivo conectado (lo enseña http://IP/estado)
 ./scripts/build-app.sh       # dist/LiteCast.app (necesita Xcode)
 swift run -c release litecast-sim   # consola simulada en http://localhost:8080 (--fps 60 para probar a 60)
-./scripts/test-stream.sh     # pruebas de red, unos 15 s
+./scripts/test-stream.sh     # pruebas de red, unos 20 s
 swift test                   # pruebas unitarias
 ```
 

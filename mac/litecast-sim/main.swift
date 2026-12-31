@@ -1,5 +1,6 @@
 // Consola simulada: genera imagen y sonido de prueba y los sirve con el mismo server.c de la Switch.
-// Uso: litecast-sim [--port N] [--web-port N] [--fps N] [--no-game SEGUNDOS] [--code NNNN] [--choose-pads SEGUNDOS]
+// Uso: litecast-sim [--port N] [--web-port N] [--fps N] [--no-game SEGUNDOS] [--game-for SEGUNDOS]
+//                   [--screen-error | --screen-glitch] [--code NNNNNNNN] [--choose-pads SEGUNDOS] [--one-player]
 import CConsole
 import CProtocol
 import CoreGraphics
@@ -8,6 +9,7 @@ import CoreText
 import CSimPlatform
 import CVideo
 import Foundation
+import ImageIO
 import VideoToolbox
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -70,6 +72,36 @@ public func simVideoConfig(_ buf: UnsafeMutableRawPointer, _ max: Int) -> Int {
     return videoConfig.count
 }
 
+/// Como la captura directa de la consola: la pantalla de HOME en JPEG, y tarda lo suyo.
+@_cdecl("plat_screen_close") public func simScreenClose() {}
+
+@_cdecl("plat_screen_read")
+public func simScreenRead(_ buf: UnsafeMutableRawPointer, _ max: Int, _ size: UnsafeMutablePointer<Int>) -> UInt32 {
+    if CommandLine.arguments.contains("--screen-error") { return 0x2A2 }
+    let began = nowMicros()
+    screenCount += 1
+    if screenCount % 10 == 5, CommandLine.arguments.contains("--screen-glitch") { return 0xE0CE }
+    guard let buffer = PatternEncoder.draw("HOME", screenCount) else { return 1 }
+    CVPixelBufferLockBaseAddress(buffer, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+    let jpeg = NSMutableData()
+    guard let ctx = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: PatternEncoder.width,
+                              height: PatternEncoder.height, bitsPerComponent: 8,
+                              bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+          let image = ctx.makeImage(),
+          let out = CGImageDestinationCreateWithData(jpeg, "public.jpeg" as CFString, 1, nil) else { return 1 }
+    CGImageDestinationAddImage(out, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+    guard CGImageDestinationFinalize(out), jpeg.length <= max else { return 1 }
+    memcpy(buf, jpeg.bytes, jpeg.length)
+    size.pointee = jpeg.length
+    let spent = nowMicros() - began
+    if spent < 47_000 { usleep(UInt32(47_000 - spent)) }
+    return 0
+}
+
+var screenCount = 0
+
 final class PatternEncoder {
     static let width = 1280, height = 720
     private var session: VTCompressionSession!
@@ -94,7 +126,7 @@ final class PatternEncoder {
 
     func encodeNext() {
         let ts = nowMicros()
-        guard let image = draw() else { return }
+        guard let image = Self.draw("PRUEBA", frame) else { return }
         frame += 1
         VTCompressionSessionEncodeFrame(
             session, imageBuffer: image, presentationTimeStamp: CMTime(value: CMTimeValue(ts), timescale: 1_000_000),
@@ -139,7 +171,7 @@ final class PatternEncoder {
         return Data(out.prefix(size))
     }
 
-    private func draw() -> CVPixelBuffer? {
+    static func draw(_ title: String, _ frame: Int) -> CVPixelBuffer? {
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, Self.width, Self.height, kCVPixelFormatType_32BGRA,
                             [kCVPixelBufferCGBitmapContextCompatibilityKey: true,
@@ -167,7 +199,7 @@ final class PatternEncoder {
         ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
         ctx.fill(CGRect(x: frame * 8 % 1280, y: 0, width: 24, height: 720))
 
-        let text = String(format: "PRUEBA  %05d", frame) as CFString
+        let text = (title + String(format: "  %05d", frame)) as CFString
         let attributed = CFAttributedStringCreate(nil, text, [
             kCTFontAttributeName: CTFontCreateWithName("Menlo-Bold" as CFString, 96, nil),
             kCTForegroundColorAttributeName: CGColor(red: 1, green: 1, blue: 1, alpha: 1),
@@ -179,9 +211,14 @@ final class PatternEncoder {
 }
 
 func repeating(every seconds: Double, _ body: @escaping () -> Void) -> DispatchSourceTimer {
+    let start = DispatchTime.now() + Double(argument("--no-game") ?? 0)
+    let end = argument("--game-for").map { start + Double($0) }
     let timer = DispatchSource.makeTimerSource(flags: .strict, queue: DispatchQueue(label: "sim.\(seconds)", qos: .userInteractive))
-    timer.schedule(deadline: .now() + Double(argument("--no-game") ?? 0), repeating: seconds, leeway: .nanoseconds(0))
-    timer.setEventHandler(handler: body)
+    timer.schedule(deadline: start, repeating: seconds, leeway: .nanoseconds(0))
+    timer.setEventHandler {
+        // Al acabar el tiempo se vuelve a HOME: la grabadora deja de dar imagen.
+        if let end, DispatchTime.now() > end { timer.cancel() } else { body() }
+    }
     timer.resume()
     return timer
 }
@@ -200,7 +237,7 @@ let audioTimer = repeating(every: 1024.0 / 48000) {
     audioQueue.push(pcm, nowMicros())
 }
 
-let playerCode = UInt16(argument("--code") ?? Int.random(in: 0...9999))
-print(String(format: "[consola] código para jugar: %04d", playerCode))
+if let code = argument("--code") { sim_code = UInt32(code) }
+sim_one_player = CommandLine.arguments.contains("--one-player")
 sim_choose_pads_ms = Int32((argument("--choose-pads") ?? 0) * 1000)
-exit(server_run(UInt16(argument("--port") ?? Int(LC_PORT)), UInt16(argument("--web-port") ?? 0), playerCode))
+exit(server_run(UInt16(argument("--port") ?? Int(LC_PORT)), UInt16(argument("--web-port") ?? 0)))

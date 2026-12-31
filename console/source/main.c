@@ -1,4 +1,4 @@
-// LiteCast: módulo de sistema que sirve por wifi la imagen y el sonido del juego en curso.
+// LiteCast: módulo de sistema que sirve por wifi la imagen de la consola y el sonido del juego en curso.
 #include <switch.h>
 
 #include "platform.h"
@@ -6,8 +6,8 @@
 #include "protocol.h"
 #include "server.h"
 
-// Solo lo usa libnx para los sockets: (128K + 8K + 9K + 9K) * 4 = 624K, más margen.
-#define INNER_HEAP_SIZE 0xB0000
+// Sockets: (128K + 8K + 9K + 9K) * 4 = 624K, más margen. Captura propia: unos 10 MB de imágenes y 1 MB para el chip.
+#define INNER_HEAP_SIZE (0xB0000 + 0xC80000)
 
 #define BOOT_WINDOW_MS 60000
 
@@ -48,7 +48,6 @@ void __appInit(void) {
 }
 
 void __appExit(void) {
-    platform_capture_close();
     nifmExit();
     socketExit();
     platform_log_close();
@@ -60,7 +59,7 @@ int main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;
 
-    const u16 player_code = platform_new_player_code();
+    platform_load_key();
 
     // Al arrancar la consola se deja terminar al sistema antes de pedir memoria y red.
     // Si se enciende más tarde, desde la app o Ultrahand, no hace falta esperar.
@@ -73,16 +72,12 @@ int main(int argc, char *argv[]) {
     }
 
     Result rc;
-    while (R_FAILED(rc = platform_capture_open())) {
-        plat_log("grc:d no disponible: 0x%x", rc);
-        plat_sleep_ms(10000);
-    }
     while (R_FAILED(rc = socketInitialize(&g_socket_config))) {
         plat_log("red no disponible: 0x%x", rc);
         plat_sleep_ms(10000);
     }
     if (R_FAILED(rc = nifmInitialize(NifmServiceType_User)))
         plat_log("sin codigo de conexion: 0x%x", rc);  // Se puede seguir entrando con la dirección
-    server_run(LC_PORT, LC_WEB_PORT, player_code);
+    server_run(LC_PORT, LC_WEB_PORT);
     return 0;
 }

@@ -1,4 +1,5 @@
 module CEncoder {
     header "enc_setup.h"
+    header "enc_rate.h"
     export *
 }

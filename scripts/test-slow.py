@@ -1,5 +1,5 @@
 """Un receptor lento no debe frenar a los demás, y se pone al día saltando a un fotograma clave.
-Uso: test-slow.py PUERTO FPS   (tarda unos 12 s)"""
+Uso: test-slow.py PUERTO FPS   (tarda unos 12 s; con FPS 0, la consola está en HOME y manda capturas de pantalla)"""
 import socket
 import struct
 import sys
@@ -7,7 +7,7 @@ import threading
 import time
 
 PORT, FPS = int(sys.argv[1]), int(sys.argv[2])
-VIDEO, AUDIO, CONFIG, PING = 1, 2, 3, 4
+VIDEO, AUDIO, CONFIG, PING, SCREEN = 1, 2, 3, 4, 8
 
 
 def check(name, ok):
@@ -86,6 +86,34 @@ def starts_clean(viewer):
             previous = p[2]
     return True
 
+
+def home():
+    def screens(viewer, start, end):
+        return [p for p in list(viewer.packets) if p[1] == SCREEN and start <= p[0] < end]
+
+    good = Viewer()
+    time.sleep(3)
+    alone = len(screens(good, time.monotonic() - 2, 1e18)) / 2
+    slow, gone = Viewer(65536, 700_000), Viewer(4096)
+    start = time.monotonic()
+    time.sleep(5)
+    end = time.monotonic()
+    fps, slow_fps = (len(screens(v, start, end)) / 5 for v in (good, slow))
+    check(f"en HOME, uno lento sigue conectado y va a su ritmo ({slow_fps:.1f} por segundo)", not slow.closed and slow_fps > 1)
+    check(f"y el bueno apenas lo nota ({fps:.0f} por segundo, {alone:.0f} estando solo)", fps > alone * 0.6)
+    gone.paused = True
+    start = time.monotonic()
+    time.sleep(5)
+    fps = len(screens(good, start + 3, start + 5)) / 2
+    check(f"al que no lee se le desconecta y todo sigue igual ({fps:.0f} por segundo)", fps > alone * 0.6)
+    gone.paused = False
+    time.sleep(0.5)
+    check("y era él quien sobraba", gone.closed and not slow.closed)
+
+
+if FPS == 0:
+    home()
+    sys.exit()
 
 good = Viewer()
 time.sleep(1.3)

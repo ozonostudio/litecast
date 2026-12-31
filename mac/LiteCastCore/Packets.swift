@@ -15,6 +15,8 @@ public enum Packet: Equatable {
     case video(Data, timestamp: UInt64)
     case audio(Data, timestamp: UInt64)
     case config(Data)
+    /// La pantalla en JPEG, mientras no hay vídeo.
+    case screen(Data)
     case ping
     case full
     case failure(stream: UInt32, code: UInt32)
@@ -29,6 +31,7 @@ public enum Packet: Equatable {
         case LC_PKT_VIDEO: self = .video(payload, timestamp: timestamp)
         case LC_PKT_AUDIO: self = .audio(payload, timestamp: timestamp)
         case LC_PKT_CONFIG: self = .config(payload)
+        case LC_PKT_SCREEN: self = .screen(payload)
         case LC_PKT_PING: self = .ping
         case LC_PKT_FULL: self = .full
         case LC_PKT_ERROR where payload.count >= MemoryLayout<LcError>.size:

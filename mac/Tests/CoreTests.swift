@@ -37,6 +37,7 @@ final class PacketTests: XCTestCase {
     func testParsesMessages() {
         XCTAssertEqual(Packet(message: message(1, [9, 8])), .video(Data([9, 8]), timestamp: 263))
         XCTAssertEqual(Packet(message: message(4, [])), .ping)
+        XCTAssertEqual(Packet(message: message(8, [0xFF, 0xD8])), .screen(Data([0xFF, 0xD8])))
         XCTAssertEqual(Packet(message: message(5, [1, 0, 0, 0, 0xD4, 0x0C, 0, 0])), .failure(stream: 1, code: 0xCD4))
     }
 

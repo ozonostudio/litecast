@@ -48,7 +48,7 @@ public final class StreamClient {
         tcp.noDelay = true
         let params = NWParameters(tls: nil, tcp: tcp)
         let ws = NWProtocolWebSocket.Options()
-        ws.maximumMessageSize = Int(LC_VIDEO_MAX) + 1024
+        ws.maximumMessageSize = Int(LC_SCREEN_MAX) + 1024
         params.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
         let conn = NWConnection(to: .url(url), using: params)
         connection = conn

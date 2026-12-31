@@ -14,6 +14,8 @@ num() { sed -nE "s/.*$2: ([0-9]+).*/\1/p" "$1" | tail -1; }
 check() { if [ "$2" -eq 1 ]; then echo "ok    $1"; else echo "FALLO $1"; fi; }
 
 basic() {
+    # Dos funciones con el mismo nombre no dan error en el navegador: la segunda pisa a la primera sin avisar.
+    n=$(grep -oE '^  function [A-Za-z0-9_]+' console/web/player.html | sort | uniq -d | wc -l); check "la página no repite nombres de función" $((n == 0))
     nc -l 9111 & NC=$!; sleep 0.2
     sim 9101 --web-port 9111 > "$OUT/basic.log"
     probe 6 9101 "$OUT/frame.png" > "$OUT/basic"
@@ -29,6 +31,34 @@ no_game() {
     kill $SIM
     check "sin juego: la conexión se mantiene con pings" $(( $(num "$OUT/nogame" pings) >= 2 && $(num "$OUT/nogame" conexiones) == 1 ))
     check "el vídeo empieza al abrir el juego" $(( $(num "$OUT/nogame" decodificados) >= 60 ))
+}
+home() {
+    sim 9112 --no-game 4 --game-for 4 > "$OUT/home.log"
+    probe 12 9112 > "$OUT/home"
+    kill $SIM
+    n=$(num "$OUT/home" "capturas de pantalla")
+    check "en HOME se ve la pantalla sin la grabadora ($n capturas en unos 7 s)" $((n >= 80))
+    check "todas las capturas llegan enteras" $(( $(num "$OUT/home" malas) == 0 ))
+    v=$(num "$OUT/home" decodificados); check "al abrir el juego vuelve el vídeo ($v fotogramas en 4 s)" $((v >= 90))
+    check "y vuelve sin imágenes rotas" $(( $(num "$OUT/home" "saltos sin clave") == 0 && $(num "$OUT/home" errores) == 0 ))
+    check "todo en la misma conexión" $(( $(num "$OUT/home" conexiones) == 1 ))
+    [ "$(grep -c "pantalla: .* capturas" "$OUT/home.log")" -ge 1 ]; check "la consola anota cuántas capturas hizo" $((! $?))
+}
+glitches() {
+    sim 9116 --no-game 600 --screen-glitch > "$OUT/glitches.log"
+    probe 6 9116 > "$OUT/glitches"
+    kill $SIM
+    n=$(num "$OUT/glitches" "capturas de pantalla"); check "si falla alguna captura suelta, la imagen no se para ($n en 6 s)" $((n >= 55))
+    ! grep -q "error de captura" "$OUT/glitches" && [ "$(grep -c "captura de pantalla: error" "$OUT/glitches.log")" -eq 1 ]
+    check "y no se avisa a nadie, solo una vez en el registro" $((! $?))
+}
+no_screen() {
+    sim 9113 --no-game 4 --screen-error > "$OUT/noscreen.log"
+    probe 8 9113 > "$OUT/noscreen"
+    kill $SIM
+    grep -q "error de captura 8: 0x2a2" "$OUT/noscreen" && [ "$(grep -c "captura de pantalla: error" "$OUT/noscreen.log")" -eq 1 ]
+    check "si no puede capturar la pantalla, avisa una vez en el registro" $((! $?))
+    check "y el juego se ve igualmente" $(( $(num "$OUT/noscreen" decodificados) >= 60 ))
 }
 several() {
     sim 9103 >/dev/null
@@ -61,17 +91,25 @@ restart() {
     check "reconecta sola si la consola se reinicia" $(( $(num "$OUT/restart" conexiones) == 2 && $(num "$OUT/restart" decodificados) >= 150 ))
 }
 player() {
-    "$BIN/litecast-sim" --port 9107 --code 4321 --choose-pads 2 > "$OUT/choose.log" & CHOOSE=$!
-    sim 9106 --code 4321 > "$OUT/player.log"
-    python3 -I scripts/test-player.py 9106 "$OUT/player.log" 4321 9107 || echo "FALLO scripts/test-player.py se interrumpió"
+    "$BIN/litecast-sim" --port 9107 --code 87654321 --choose-pads 2 > "$OUT/choose.log" & CHOOSE=$!
+    "$BIN/litecast-sim" --port 9117 --code 87654321 --one-player > "$OUT/one.log" & ONE=$!
+    sim 9106 --code 87654321 > "$OUT/player.log"
+    python3 -I scripts/test-player.py 9106 "$OUT/player.log" 87654321 9107 9117 || echo "FALLO scripts/test-player.py se interrumpió"
     grep -q "perdido: 0x1c24ca" "$OUT/choose.log" && [ "$(grep -c "mando 2 conectado" "$OUT/choose.log")" -eq 3 ]
     check "y la consola simulada lo había quitado de verdad" $((! $?))
-    kill $SIM $CHOOSE
+    [ "$(grep -c "mando 2 conectado" "$OUT/one.log")" -le 10 ]; check "y la consola no insiste sin parar" $((! $?))
+    kill $SIM $CHOOSE $ONE
 }
 
 slow() {
     sim 9108 > "$OUT/slow.log"
     python3 -I scripts/test-slow.py 9108 30 || echo "FALLO scripts/test-slow.py se interrumpió"
+    kill $SIM
+    check "con un receptor lento baja la calidad" $(( $(grep -c "el wifi se atasca" "$OUT/slow.log") > 0 ))
+}
+slow_home() {
+    sim 9115 --no-game 600 >/dev/null
+    python3 -I scripts/test-slow.py 9115 0 || echo "FALLO scripts/test-slow.py se interrumpió"
     kill $SIM
 }
 slow60() {
@@ -87,9 +125,12 @@ fast() {
     grep -qE "video: (59|60)\.[0-9] fps" "$OUT/fast.log"; check "la consola anota los 60 fps en su registro" $((! $?))
 }
 
-PIDS=()
-for t in basic no_game several hostile restart player slow slow60 fast; do $t > "$OUT/$t.result" 2>"$OUT/$t.err" & PIDS+=($!); done
-wait "${PIDS[@]}"
+# Las que miden tiempos van aparte: con todas a la vez, el Mac no da abasto y fallan sin que haya nada mal.
+for group in "basic no_game home glitches no_screen several hostile restart player" "slow slow60 slow_home fast"; do
+    PIDS=()
+    for t in $group; do $t > "$OUT/$t.result" 2>"$OUT/$t.err" & PIDS+=($!); done
+    wait "${PIDS[@]}"
+done
 cat "$OUT"/*.result
 [ -n "${KEEP:-}" ] && cp -R "$OUT" "$KEEP"
 ! grep -q FALLO "$OUT"/*.result

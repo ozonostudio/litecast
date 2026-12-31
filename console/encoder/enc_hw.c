@@ -33,18 +33,27 @@ void hw_close(HwEngine *engine) {
 Result hw_alloc(HwBuffer *buffer, size_t size, bool blocks) {
     memset(buffer, 0, sizeof(*buffer));
     size = (size + 0xFFF) & ~(size_t)0xFFF;
-    buffer->owned = memalign(0x20000, size);
-    if (!buffer->owned)
+    buffer->data = memalign(0x20000, size);
+    if (!buffer->data)
         return MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
-    memset(buffer->owned, 0, size);
-    buffer->data = buffer->owned;
+    memset(buffer->data, 0, size);
     return nvMapCreate(&buffer->map, buffer->data, (u32)size, 0x20000, blocks ? NvKind_Generic_16BX2 : NvKind_Pitch,
                        false);
 }
 
 Result hw_import(HwBuffer *buffer, u32 nvmap_id) {
     memset(buffer, 0, sizeof(*buffer));
-    return nvMapLoadRemote(&buffer->map, nvmap_id);
+    // Sin nvMapLoadRemote: también pregunta el tipo de memoria, y para la de la pantalla el sistema responde con un error.
+    NvMap *map = &buffer->map;
+    Result rc = nvioctlNvmap_FromId(nvMapGetFd(), nvmap_id, &map->handle);
+    if (R_FAILED(rc))
+        return rc;
+    map->id = nvmap_id;
+    map->has_init = true;
+    rc = nvioctlNvmap_Param(nvMapGetFd(), map->handle, NvMapParam_Size, &map->size);
+    if (R_FAILED(rc))
+        nvMapClose(map);
+    return rc;
 }
 
 Result hw_map(HwEngine *engine, HwBuffer *buffer, u32 *address) {
@@ -72,7 +81,7 @@ void hw_free(HwBuffer *buffer, HwEngine *enc, HwEngine *vic) {
     bool busy = (enc && enc->dead) || (vic && vic->dead);
     if (!busy) {
         nvMapClose(&buffer->map);
-        free(buffer->owned);
+        free(buffer->data);
     }
     memset(buffer, 0, sizeof(*buffer));
 }
@@ -123,11 +132,10 @@ static Result encoder_buffer(HwEngine *engine, HwBuffer *buffer, size_t size) {
 
 Result hw_encoder_init(HwEncoder *e, HwEngine *engine) {
     memset(e, 0, sizeof(*e));
-    const u32 blocks = ENC_W / 16 * (ENC_H / 16);
     struct { HwBuffer *buffer; size_t size; } list[] = {
-        { &e->setup, ENC_SETUP_SIZE }, { &e->status, ENC_STATUS_SIZE + blocks * 16 }, { &e->history, 0x10000 },
-        { &e->coloc[0], blocks * 64 }, { &e->coloc[1], blocks * 64 },
-        { &e->mepred[0], blocks * 64 }, { &e->mepred[1], blocks * 64 }, { &e->rc, 0x10000 },
+        { &e->setup, ENC_SETUP_SIZE }, { &e->status, ENC_STATUS_SIZE + ENC_BLOCKS * 16 }, { &e->history, ENC_HISTORY_SIZE },
+        { &e->coloc[0], ENC_BLOCKS * 64 }, { &e->coloc[1], ENC_BLOCKS * 64 },
+        { &e->mepred[0], ENC_BLOCKS * 64 }, { &e->mepred[1], ENC_BLOCKS * 64 }, { &e->rc, 0x10000 },
         { &e->ref[0], ENC_REF_SIZE }, { &e->ref[1], ENC_REF_SIZE }, { &e->bitstream, HW_BITSTREAM_SIZE },
     };
     for (size_t i = 0; i < sizeof(list) / sizeof(*list); i++) {
@@ -142,19 +150,20 @@ void hw_encoder_exit(HwEncoder *e, HwEngine *engine) {
     HwBuffer *list[] = { &e->setup, &e->status, &e->history, &e->coloc[0], &e->coloc[1], &e->mepred[0],
                          &e->mepred[1], &e->rc, &e->ref[0], &e->ref[1], &e->bitstream };
     for (size_t i = 0; i < sizeof(list) / sizeof(*list); i++)
-        if (list[i]->owned)
+        if (list[i]->data)
             hw_free(list[i], engine, NULL);
 }
 
-Result hw_encode(HwEncoder *e, HwEngine *engine, const HwBuffer *input, const EncVariant *variant,
-                 const EncFrame *frame, EncStatus *status, u32 *us) {
+Result hw_encode(HwEncoder *e, HwEngine *engine, const HwBuffer *input, const EncFrame *frame,
+                 EncStatus *status, u32 *us) {
     const u32 from = e->last, to = !e->last;
-    enc_setup(e->setup.data, variant, frame);
+    enc_setup(e->setup.data, frame);
     memset(e->status.data, 0, 0x100);
 
     hw_begin(engine);
     hw_method(engine, 0x200, 1);                                   // H.264
-    hw_method(engine, 0x700, 3 | 1 << 8 | 1 << 9);                 // Guarda la referencia y el movimiento
+    // Guarda la referencia y el movimiento; el bit 12 deja que el propio chip corte si tarda demasiado.
+    hw_method(engine, 0x700, 3 | 1 << 8 | 1 << 9 | 1 << 12);
     hw_method(engine, 0x704, frame->index);
     hw_method(engine, 0x710, e->setup.enc >> 8);
     hw_method(engine, 0x718, e->status.enc >> 8);
@@ -165,11 +174,11 @@ Result hw_encode(HwEncoder *e, HwEngine *engine, const HwBuffer *input, const En
     hw_method(engine, 0x72C, e->coloc[to].enc >> 8);
     hw_method(engine, 0x738, e->mepred[from].enc >> 8);
     hw_method(engine, 0x73C, e->mepred[to].enc >> 8);
-    // El color se indica desde el mismo principio que el brillo; su distancia ya va en enc_setup().
+    // El color de las referencias se indica desde el principio del brillo: su distancia ya va en enc_setup().
     hw_method(engine, 0x730, e->ref[to].enc >> 8);
     hw_method(engine, 0x74C, e->ref[to].enc >> 8);
     hw_method(engine, 0x734, input->enc >> 8);
-    hw_method(engine, 0x740, input->enc >> 8);
+    hw_method(engine, 0x740, (input->enc + ENC_LUMA_SIZE) >> 8);
     if (!frame->idr) {
         hw_method(engine, 0x400, e->ref[from].enc >> 8);
         hw_method(engine, 0x440, e->ref[from].enc >> 8);
@@ -183,10 +192,10 @@ Result hw_encode(HwEncoder *e, HwEngine *engine, const HwBuffer *input, const En
     return 0;
 }
 
-Result hw_convert(HwConverter *c, HwEngine *engine, const HwBuffer *input, u32 input_offset, const VicSource *source,
+Result hw_convert(HwConverter *c, HwEngine *engine, const HwBuffer *input, u32 offset, const VicSource *source,
                   const HwBuffer *output, u32 *us) {
     Result rc = 0;
-    if (!c->config.owned)
+    if (!c->config.data)
         rc = hw_alloc(&c->config, VIC_CONFIG_SIZE, false);
     if (R_SUCCEEDED(rc))
         rc = hw_map(engine, &c->config, &c->config.vic);
@@ -199,7 +208,7 @@ Result hw_convert(HwConverter *c, HwEngine *engine, const HwBuffer *input, u32 i
     hw_method(engine, 0x708, c->config.vic >> 8);
     hw_method(engine, 0x720, output->vic >> 8);
     hw_method(engine, 0x724, (output->vic + ENC_LUMA_SIZE) >> 8);
-    hw_method(engine, 0x400, (input->vic + input_offset) >> 8);
+    hw_method(engine, 0x400, (input->vic + offset) >> 8);
     hw_method(engine, 0x300, 1 << 8);
     return hw_run(engine, us);
 }

@@ -30,7 +30,7 @@ private enum FakeConsole {
 @_cdecl("plat_log") public func ignoreLog(_ format: UnsafePointer<CChar>) {}
 
 final class PadsTests: XCTestCase {
-    private let lite: Int32 = 0, phone: Int32 = 1
+    private let lite: Int32 = 0, phone: Int32 = 1, second: Int32 = 2, third: Int32 = 3
     private var pads = Pads(), now: UInt32 = 1000, error: UInt32 = 0
 
     private func start() {
@@ -42,22 +42,84 @@ final class PadsTests: XCTestCase {
     /// Avanza en pasos de 5 ms con los mismos botones pulsados.
     @discardableResult
     private func run(_ ms: Int, lite: UInt32 = 0, phone: UInt32 = 0, choosing: Bool = false, readable: Bool = true) -> LcPadPhase {
-        var phase = LcPadOff
+        run(ms, lite: lite, phones: [phone, nil, nil], choosing: choosing, readable: readable)[0]
+    }
+
+    /// `phones`: los botones de cada móvil, o nil si no juega.
+    @discardableResult
+    private func run(_ ms: Int, lite: UInt32 = 0, phones: [UInt32?], choosing: Bool = false, readable: Bool = true) -> [LcPadPhase] {
+        var results = [PadResult](repeating: PadResult(), count: phones.count)
         for _ in 0..<max(1, ms / 5) {
             now += 5
-            let states = [LcPad(buttons: lite, lx: 0, ly: 0, rx: 0, ry: 0), LcPad(buttons: phone, lx: 0, ly: 0, rx: 0, ry: 0)]
+            let states = ([lite] + phones.map { $0 ?? 0 }).map { LcPad(buttons: $0, lx: 0, ly: 0, rx: 0, ry: 0) }
             var console = PadConsole(choosing: choosing, lite: readable,
                                      controllers: Int32(FakeConsole.realControllers + FakeConsole.order.count))
-            phase = pads_update(&pads, states, &console, now, &error)
-            if phase == LcPadFailed { break }
+            pads_update(&pads, states, phones.map { $0 != nil }, &console, now, &results)
+            if results[0].phase == LcPadFailed { break }
         }
-        return phase
+        error = results[0].error
+        return results.map(\.phase)
     }
 
     func testConsoleIsPlayerOne() {
         start()
         XCTAssertEqual(run(50), LcPadReady)
         XCTAssertEqual(FakeConsole.order, [lite, phone])
+    }
+
+    func testEveryPhoneGetsItsOwnController() {
+        start()
+        XCTAssertEqual(run(50, lite: 1, phones: [2, 4, 8]), [LcPadReady, LcPadReady, LcPadReady])
+        XCTAssertEqual(FakeConsole.order, [lite, phone, second, third])
+        XCTAssertEqual(FakeConsole.pressed, [lite: 1, phone: 2, second: 4, third: 8])
+    }
+
+    func testJoiningAndLeavingDoesNotDisturbTheOthers() {
+        start()
+        run(6000, phones: [0, nil, nil])
+        run(50, phones: [0, 0, nil])
+        XCTAssertEqual(run(50, phones: [nil, 0, nil]), [LcPadOff, LcPadReady, LcPadOff])
+        XCTAssertEqual(FakeConsole.order, [lite, second])
+        run(50, phones: [nil, 0, 0])
+        XCTAssertEqual(FakeConsole.order, [lite, second, third])
+        XCTAssertEqual(FakeConsole.attempts, 4, "Nadie se vuelve a conectar porque otro entre o salga")
+        run(50, phones: [nil, nil, nil])
+        XCTAssertEqual(FakeConsole.order, [])
+    }
+
+    /// En la pantalla de elegir mandos entra quien pulsa; al aceptar vuelven solo los que entraron.
+    func testOnlyThoseWhoPressPlay() {
+        start()
+        run(6000, phones: [0, 0, 0])
+        run(300, phones: [0, 0, 0], choosing: true)
+        run(50, lite: 1, phones: [0, 0, 0], choosing: true)
+        XCTAssertEqual(run(50, phones: [0, 1, 0], choosing: true), [LcPadWaiting, LcPadReady, LcPadWaiting])
+        run(1000, phones: [0, 0, 0], choosing: true)
+        FakeConsole.order = []
+        run(50, phones: [0, 0, 0])
+        XCTAssertEqual(FakeConsole.order, [lite, second])
+        run(10, phones: [1, 0, 0])
+        XCTAssertEqual(FakeConsole.order, [lite, second, phone])
+    }
+
+    func testJoiningWhileChoosingWaitsForAPress() {
+        start()
+        run(6000, phones: [0, nil, nil])
+        run(300, phones: [0, nil, nil], choosing: true)
+        XCTAssertEqual(run(300, phones: [0, 0, nil], choosing: true)[1], LcPadWaiting)
+        XCTAssertEqual(run(10, phones: [0, 1, nil], choosing: true)[1], LcPadReady)
+        XCTAssertEqual(FakeConsole.order, [second])
+    }
+
+    func testAFailedOneCanTryAgain() {
+        start()
+        run(100, phones: [0, nil, nil])
+        FakeConsole.attachError = 0x1234
+        XCTAssertEqual(run(10000, phones: [0, 0, nil]), [LcPadReady, LcPadFailed, LcPadOff])
+        FakeConsole.attachError = 0
+        XCTAssertEqual(run(1000, phones: [0, 0, nil])[1], LcPadFailed, "No insiste por su cuenta")
+        run(10, phones: [0, nil, nil])
+        XCTAssertEqual(run(10, phones: [0, 0, nil])[1], LcPadReady)
     }
 
     /// Lo que pasó en la consola real: se eligen los dos mandos y, al aceptar, el sistema los quita.

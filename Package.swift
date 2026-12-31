@@ -11,6 +11,7 @@ let package = Package(
         .target(name: "CConsole", dependencies: ["CProtocol", "CPads"], path: "console",
                 exclude: ["protocol", "pads", "video", "web", "Makefile", "litecast.json", "toolbox.json",
                           "source/main.c", "source/platform_nx.c", "source/platform_nx.h", "source/pads_nx.c",
+                          "source/capture_nx.c", "source/capture_nx.h", "source/sound_nx.c", "source/sound_nx.h",
                           "encoder", "code"],
                 sources: ["source/server.c", "source/websocket.c"], publicHeadersPath: "include",
                 cSettings: [.headerSearchPath("protocol")]),
@@ -19,8 +20,8 @@ let package = Package(
         // La cabecera de vídeo de baja latencia, también compartida.
         .target(name: "CVideo", path: "console/video", publicHeadersPath: "."),
         // La parte del codificador propio que no depende del chip.
-        .target(name: "CEncoder", path: "console/encoder", exclude: ["enc_hw.c", "third_party/ORIGEN.md"],
-                sources: ["enc_setup.c"], publicHeadersPath: "."),
+        .target(name: "CEncoder", path: "console/encoder", exclude: ["enc_hw.c", "screen_hw.c", "sound_hw.c", "third_party/ORIGEN.md"],
+                sources: ["enc_setup.c", "enc_rate.c"], publicHeadersPath: "."),
         // El código de 8 números para conectarse.
         .target(name: "CCode", path: "console/code", publicHeadersPath: "."),
         // El QR de la app de la consola, para comprobar que se lee.

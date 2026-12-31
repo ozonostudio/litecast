@@ -7,7 +7,6 @@
 typedef struct {
     NvMap map;
     void *data;     // NULL si la memoria es de otro proceso
-    void *owned;
     u32 enc, vic;   // Dirección para cada motor, 0 si no se ha pedido
 } HwBuffer;
 
@@ -38,16 +37,16 @@ typedef struct {
     u32 last;       // Cuál de las dos referencias es la última
 } HwEncoder;
 
-#define HW_BITSTREAM_SIZE 0x100000
+#define HW_BITSTREAM_SIZE 0x60000  // Algo más de lo que admite un paquete de vídeo
 
 Result hw_encoder_init(HwEncoder *e, HwEngine *engine);
 void hw_encoder_exit(HwEncoder *e, HwEngine *engine);
-Result hw_encode(HwEncoder *e, HwEngine *engine, const HwBuffer *input, const EncVariant *variant,
-                 const EncFrame *frame, EncStatus *status, u32 *us);
+Result hw_encode(HwEncoder *e, HwEngine *engine, const HwBuffer *input, const EncFrame *frame,
+                 EncStatus *status, u32 *us);
 
 typedef struct {
     HwBuffer config;
 } HwConverter;
 
-Result hw_convert(HwConverter *c, HwEngine *engine, const HwBuffer *input, u32 input_offset, const VicSource *source,
+Result hw_convert(HwConverter *c, HwEngine *engine, const HwBuffer *input, u32 offset, const VicSource *source,
                   const HwBuffer *output, u32 *us);

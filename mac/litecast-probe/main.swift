@@ -19,6 +19,8 @@ let assembler = H264Assembler()
 var decoder: VTDecompressionSession?
 var decoderFormat: CMVideoFormatDescription?
 var videoBytes = 0, videoPackets = 0, audioBytes = 0, pings = 0, decodeErrors = 0, connections = 0
+var screens = 0, screenBytes = 0, badScreens = 0, afterScreen = 0  // afterScreen: vídeos tras una captura que no empiezan en clave
+var lastWasScreen = false
 var lastImage: CVImageBuffer?
 var size = CGSize.zero
 var delays: [Double] = []
@@ -56,9 +58,16 @@ let client = StreamClient(host: args[1], port: port) { event in
     case .disconnected(let why): print("desconectado: \(why)")
     case .packet(.config(let data)): _ = assembler.push(data, timestampMicros: 0)
     case .packet(.video(let data, let ts)):
+        if lastWasScreen, data.count > 4, data[data.startIndex + 4] & 0x1F != 5 { afterScreen += 1 }
+        lastWasScreen = false
         videoPackets += 1
         videoBytes += data.count
         if let sample = assembler.push(data, timestampMicros: ts) { decode(sample, timestamp: ts) }
+    case .packet(.screen(let data)):
+        screens += 1
+        screenBytes += data.count
+        lastWasScreen = true
+        if CIImage(data: data)?.extent.size != CGSize(width: 1280, height: 720) { badScreens += 1 }
     case .packet(.audio(let data, _)): audioBytes += data.count
     case .packet(.ping): pings += 1
     case .packet(.full): break
@@ -78,6 +87,7 @@ print("conexiones: \(connections)  paquetes de vídeo: \(videoPackets)  decodifi
 print(String(format: "resolución: %.0fx%.0f  %.1f fps  %.1f Mbps", size.width, size.height,
              Double(delays.count) / seconds, Double(videoBytes) * 8 / seconds / 1e6))
 print(String(format: "audio: %.2f s recibidos  pings: %d", Double(audioBytes) / 4 / 48000, pings))
+print("capturas de pantalla: \(screens)  malas: \(badScreens)  saltos sin clave: \(afterScreen)  KB cada una: \(screenBytes / 1024 / max(screens, 1))")
 if !sorted.isEmpty, args[1] == "127.0.0.1" {
     // Solo tiene sentido con el simulador: comparte reloj con este proceso.
     print(String(format: "retraso captura→decodificado: mediana %.1f ms, p95 %.1f ms",
@@ -87,4 +97,4 @@ if let snapshot, let lastImage {
     try CIContext().writePNGRepresentation(of: CIImage(cvImageBuffer: lastImage), to: URL(fileURLWithPath: snapshot),
                                            format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
 }
-exit(delays.isEmpty ? 1 : 0)
+exit(delays.isEmpty && screens == 0 ? 1 : 0)

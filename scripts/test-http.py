@@ -54,6 +54,8 @@ ws.close()
 
 # En el puerto 80 los navegadores mandan la IP sola, sin puerto.
 check("sirve la página escribiendo solo la IP", read_all(request(host="127.0.0.1", port=WEB_PORT)).endswith(page))
+log = read_all(request("/registro"))
+check("enseña el registro por wifi", log.startswith(b"HTTP/1.1 200") and b"escuchando en el puerto" in log)
 ws = request("/ws", host="127.0.0.1", extra=WS + "Origin: http://127.0.0.1\r\n", port=WEB_PORT)
 check("y el vídeo también conecta así", ws.recv(200).startswith(b"HTTP/1.1 101"))
 ws.close()

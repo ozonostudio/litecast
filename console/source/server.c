@@ -21,17 +21,21 @@
 
 #define MAX_CONNS          (LC_MAX_VIEWERS + 4)
 #define STALL_MS           3000   // Un receptor que no termina ni un paquete en este tiempo ya no está.
+#define SLOW_MS            80     // Con este atraso el wifi empieza a atascarse: se baja la calidad antes de que se pare la imagen.
 #define LATE_MS            400    // Con más retraso que esto, salta al último fotograma clave si ya lo hay.
 #define BURST_MS           20     // Una ráfaga acaba cuando pasa esto sin llegar otro fotograma.
 #define QUEUE_BYTES        0xC0000u  // Cerca de un segundo de vídeo y sonido
 #define QUEUE_PACKETS      256u      // Potencia de dos: los números de paquete dan la vuelta.
 #define REQUEST_TIMEOUT_MS 10000  // Los navegadores abren conexiones de reserva y tardan en usarlas.
 #define PING_INTERVAL_MS   1000
+#define PAUSE_MS           70     // Una imagen quieta más tiempo que esto ya se nota
 #define SUSPEND_GAP_MS     10000
 #define MAX_LISTENERS      2
 #define PLAYER_GRACE_MS    60000  // Si el jugador se desconecta, su mando espera este tiempo antes de quitarse.
+#define SCREEN_AFTER_MS    700    // Sin vídeo durante este tiempo, se captura la pantalla directamente.
+#define SCREEN_PERIOD_MS   45
 #define MAX_BAD_CODES      5
-#define BAD_CODES_WAIT_MS  60000
+#define BAD_CODES_WAIT_MS  60000  // Y el doble cada vez que se repite, hasta una hora larga
 
 #ifdef __clang__
 #pragma clang diagnostic ignored "-Wc23-extensions"
@@ -40,28 +44,44 @@ static const uint8_t g_page[] = {
 #embed "../web/player.html"
 };
 
+// Cola común: cada paquete se guarda una vez, ya listo para enviar, y cada receptor lo lee a su ritmo.
+// El que se queda atrás pierde imágenes él solo; los demás no lo notan.
+typedef struct {
+    uint32_t offset, size, at_ms;
+    bool media;       // Imagen o sonido: no se manda a quien solo hace de mando
+    bool video, key;  // Una captura de pantalla cuenta como vídeo, y todas son clave.
+} Packet;
+
 typedef enum { CONN_FREE, CONN_REQUEST, CONN_CLOSING, CONN_VIEWER, CONN_DEAD } ConnState;  // CLOSING: termina de enviar y se cierra
 
 typedef struct {
     ConnState state;
     int fd;
     bool viewer;  // Cuenta en g_viewers
+    bool no_media;  // Solo hace de mando
     uint32_t since_ms;
     size_t len;
     char request[2048];
 
     // Lo que falta por enviarle: primero lo suyo (respuestas y avisos), después la página y después la cola común.
-    uint8_t own[512];
+    uint8_t own[1024];
     size_t own_len, own_sent;
     const uint8_t *body;
     size_t body_left;
     uint32_t next;     // Paquete de la cola por el que va
     size_t sent;       // Bytes ya enviados de ese paquete
+    Packet current;    // Ese paquete, si está a medias: puede haber salido ya de la lista
     bool synced;       // Ya recibió un fotograma clave
     bool blocked;      // No admite más por ahora: lo sigue el hilo de envío
     bool stalled;      // No termina de recibir ningún paquete desde `stalled_ms`
     uint32_t stalled_ms;
+    uint32_t refused_ms;    // Última vez que no admitió más
+    bool video_refused;     // Lo que no admitió fue una imagen
     unsigned skips;    // Veces que saltó por ir con retraso
+    LcInput report;    // Lo último que contó de su retraso. Solo lo usa el hilo principal.
+    uint32_t report_ms;
+    uint32_t pauses, longest;            // Cuántas veces se le paró la imagen, y la peor en ms
+    uint32_t input_ms, input_gap, input_longest;  // Botones: cuándo llegaron los últimos, y la mayor espera (reciente y total)
 } Conn;
 
 // El hilo principal abre y cierra conexiones; los demás solo envían y marcan CONN_DEAD.
@@ -70,41 +90,41 @@ static Conn g_conns[MAX_CONNS];
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_blocked = PTHREAD_COND_INITIALIZER;
 static atomic_int g_viewers;
-
-// Cola común: cada paquete se guarda una vez, ya listo para enviar, y cada receptor lo lee a su ritmo.
-// El que se queda atrás pierde imágenes él solo; los demás no lo notan.
-typedef struct {
-    uint32_t offset, size, at_ms;
-    bool video, key;
-} Packet;
+static atomic_int g_watching;  // Los que quieren imagen: si no hay ninguno, no se captura nada.
 
 static struct {
     uint8_t data[QUEUE_BYTES];
     Packet packets[QUEUE_PACKETS];
     uint32_t first, end;  // Paquetes guardados: desde `first` hasta antes de `end`
     uint32_t write;       // Dónde va el siguiente en `data`
-    uint32_t key;         // El CONFIG que precede al último fotograma clave
+    uint32_t key;         // El CONFIG que precede al último fotograma clave, o la última captura de pantalla
     bool has_key;
+    atomic_bool screen;   // Lo último que se envió fue una captura de pantalla
     bool burst;           // Está llegando de golpe lo que la consola tenía guardado: aún no se envía nada
     uint32_t burst_ms;
 } g_queue;
 
 // Quién juega. Todo esto lo usa solo el hilo principal.
-static struct {
-    uint16_t code;
+typedef struct {
     Conn *conn;             // NULL si no hay nadie
+    uint32_t device;        // El número con el que se reconoce al dispositivo cuando vuelve
     bool pad_open;
     LcPadPhase told_phase;  // Lo último que se le dijo al jugador
+    uint32_t told_error;
     bool released;          // Ya se soltaron los botones por falta de noticias
     uint32_t last_input_ms, left_ms;
-    int bad_codes;
-    uint32_t bad_code_ms;
-} g_player;
+} Player;
+
+static Player g_players[LC_MAX_PLAYERS];
+static int g_bad_codes, g_bad_rounds;
+static uint32_t g_bad_code_ms;
 
 // Reserva para la cabecera WebSocket + LcHeader delante del contenido, y así enviar sin copiar.
 #define PREFIX (WS_HEADER_MAX + sizeof(LcHeader))
 static uint8_t g_video[PREFIX + LC_VIDEO_MAX];
 static uint8_t g_audio[PREFIX + LC_AUDIO_MAX];
+static uint8_t g_screen[PREFIX + LC_SCREEN_MAX];
+_Static_assert(sizeof(g_screen) < QUEUE_BYTES, "Una captura tiene que caber en la cola");
 
 // MARK: Envío
 
@@ -130,31 +150,46 @@ static uint32_t backlog(const Conn *c) {
 
 // Deja en c->next el siguiente paquete que le toca. Devuelve false si está al día.
 static bool find_packet(Conn *c) {
-    if (c->sent) {
-        if (!before(c->next, g_queue.first))
-            return true;
-        c->state = CONN_DEAD;  // Se quedó a medias de un paquete que ya no está: la conexión no sirve.
-        return false;
-    }
+    if (c->sent)
+        return true;
     if (g_queue.burst && plat_now_ms() - g_queue.burst_ms < BURST_MS)
         return false;
     if (before(c->next, g_queue.first)) {
         c->next = g_queue.first;
         c->synced = false;
     }
-    if (c->next == g_queue.end)
+    if (c->no_media) {
+        while (c->next != g_queue.end && packet(c->next)->media)
+            c->next++;
+        return c->next != g_queue.end;
+    }
+    if (c->next == g_queue.end) {
+        if (!c->synced)
+            plat_video_request_key();
         return false;
+    }
     bool late = plat_now_ms() - packet(c->next)->at_ms > LATE_MS;
-    if ((late || !c->synced) && key_available() && before(c->next, g_queue.key)) {
-        c->skips += c->synced;
+    const bool newer_key = key_available() && before(c->next, g_queue.key);
+    if (late && c->synced && !g_queue.screen && !newer_key) {
+        plat_video_congested();
+        plat_video_request_key();
+    }
+    // De las capturas de pantalla solo interesa la última.
+    if ((late || !c->synced || g_queue.screen) && newer_key) {
+        if (c->synced && !g_queue.screen) {
+            c->skips++;
+            plat_video_congested();
+        }
         c->next = g_queue.key;
     }
-    if (backlog(c) > QUEUE_BYTES / 2) {
+    if (backlog(c) > QUEUE_BYTES / 2 && !g_queue.screen) {
         // Se suelta el atraso y espera al próximo fotograma clave. La otra mitad de la cola es el margen
         // para que un paquete a medio enviar no se borre antes de terminar.
         c->skips += c->synced;
         c->next = g_queue.end;
         c->synced = false;
+        plat_video_congested();
+        plat_video_request_key();
     }
     for (; c->next != g_queue.end; c->next++) {
         const Packet *p = packet(c->next);
@@ -162,7 +197,16 @@ static bool find_packet(Conn *c) {
         if (!p->video || c->synced)
             return true;
     }
+    plat_video_request_key();
     return false;
+}
+
+// Terminó de recibir algo. Un ping o un trozo de sonido puede caber donde ya no cabe la imagen: si es la imagen lo que no
+// avanza, eso no demuestra que el receptor siga leyendo.
+static void progress(Conn *c, bool video) {
+    if (c->video_refused && !video && !c->no_media)
+        return;
+    c->stalled = c->video_refused = false;
 }
 
 // Envía todo lo que el receptor admita sin esperar. Con g_lock tomado.
@@ -171,6 +215,7 @@ static void push(Conn *c) {
     while (c->state == CONN_VIEWER || c->state == CONN_CLOSING) {
         const uint8_t *data;
         size_t left;
+        bool media = false;
         if (!c->sent && c->own_len) {
             data = c->own + c->own_sent;
             left = c->own_len - c->own_sent;
@@ -182,8 +227,11 @@ static void push(Conn *c) {
             c->state = CONN_DEAD;
             return;
         } else if (find_packet(c)) {
-            data = g_queue.data + packet(c->next)->offset + c->sent;
-            left = packet(c->next)->size - c->sent;
+            if (!c->sent)
+                c->current = *packet(c->next);
+            data = g_queue.data + c->current.offset + c->sent;
+            left = c->current.size - c->sent;
+            media = true;
         } else {
             return;
         }
@@ -192,9 +240,11 @@ static void push(Conn *c) {
             continue;
         uint32_t now = plat_now_ms();
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            if (!c->stalled)
+            if (!c->stalled || now - c->refused_ms > STALL_MS)
                 c->stalled_ms = now;
             c->stalled = true;
+            c->refused_ms = now;
+            c->video_refused |= media && c->current.video;
             if (now - c->stalled_ms > STALL_MS) {
                 c->state = CONN_DEAD;
                 return;
@@ -212,15 +262,15 @@ static void push(Conn *c) {
             if (c->own_sent < c->own_len)
                 continue;
             c->own_len = c->own_sent = 0;
-            c->stalled = false;
+            progress(c, false);
         } else if (c->body_left) {
             c->body += n;
             c->body_left -= (size_t)n;
-            c->stalled = false;
-        } else if ((c->sent += (size_t)n) == packet(c->next)->size) {
+            progress(c, true);
+        } else if ((c->sent += (size_t)n) == c->current.size) {
             c->sent = 0;
             c->next++;
-            c->stalled = false;
+            progress(c, c->current.video);
         }
     }
 }
@@ -263,7 +313,7 @@ static void send_own(Conn *c, const void *data, size_t size) {
 
 static void send_own_packet(Conn *c, uint32_t type, const void *content, size_t size) {
     uint8_t buf[PREFIX + 16];
-    LcHeader header = { .type = type };
+    LcHeader header = { .type = type, .timestamp_us = type == LC_PKT_CLOCK ? plat_now_us() : 0 };
     memcpy(buf + WS_HEADER_MAX, &header, sizeof(header));
     if (size)
         memcpy(buf + PREFIX, content, size);
@@ -271,39 +321,90 @@ static void send_own_packet(Conn *c, uint32_t type, const void *content, size_t 
     send_own(c, start, (size_t)(buf + PREFIX + size - start));
 }
 
-static void drop_oldest(void) {
-    g_queue.first++;
+// ¿Algún receptor tiene a medias un paquete que está en ese trozo de la cola?
+static bool in_use(uint32_t offset, uint32_t size) {
+    for (int i = 0; i < MAX_CONNS; i++) {
+        const Conn *c = &g_conns[i];
+        if (c->state == CONN_VIEWER && c->sent && c->current.offset < offset + size &&
+            offset < c->current.offset + c->current.size)
+            return true;
+    }
+    return false;
 }
 
 // Guarda sitio seguido para un paquete, a costa de los más antiguos.
-static uint8_t *make_room(uint32_t size) {
+static void make_room(uint32_t size) {
     if (g_queue.write + size > QUEUE_BYTES) {
         while (g_queue.first != g_queue.end && packet(g_queue.first)->offset >= g_queue.write)
-            drop_oldest();
+            g_queue.first++;
         g_queue.write = 0;
     }
-    while (g_queue.first != g_queue.end) {
+    for (; g_queue.first != g_queue.end; g_queue.first++) {
         const Packet *p = packet(g_queue.first);
         bool overlaps = p->offset < g_queue.write + size && g_queue.write < p->offset + p->size;
         if (!overlaps && g_queue.end - g_queue.first < QUEUE_PACKETS)
             break;
-        drop_oldest();
     }
-    return g_queue.data + g_queue.write;
 }
 
-// Manda lo mismo a todos. `buf` empieza con PREFIX bytes libres. Con g_lock tomado.
-static void broadcast(uint32_t type, bool key, uint8_t *buf, size_t size, uint64_t ts) {
+// Las capturas de pantalla no van en orden: cada una reemplaza a todo lo anterior, así que se pone donde no
+// estorbe a quien aún recibe otra. Así un receptor lento no frena a los demás.
+static bool make_screen_room(uint32_t size) {
+    for (int i = -1; i < MAX_CONNS; i++) {
+        const Conn *c = &g_conns[i < 0 ? 0 : i];
+        uint32_t offset = i < 0 ? 0 : c->current.offset + c->current.size;
+        if (i >= 0 && (c->state != CONN_VIEWER || !c->sent))
+            continue;
+        if (offset + size > QUEUE_BYTES || in_use(offset, size))
+            continue;
+        g_queue.first = g_queue.end;
+        g_queue.write = offset;
+        return true;
+    }
+    return false;
+}
+
+// Baja la calidad si a alguien se le acumula la imagen. Con g_lock tomado.
+static void ease_off(void) {
+    const uint32_t now = plat_now_ms();
+    for (int i = 0; i < MAX_CONNS; i++) {
+        const Conn *c = &g_conns[i];
+        if (c->state != CONN_VIEWER || c->no_media || !c->synced || c->next == g_queue.end || before(c->next, g_queue.first))
+            continue;
+        if (now - packet(c->next)->at_ms > SLOW_MS) {
+            plat_video_congested();
+            return;
+        }
+    }
+}
+
+// Manda lo mismo a todos. `buf` empieza con PREFIX bytes libres. Con g_lock tomado. Devuelve false si no hay sitio.
+static bool broadcast(uint32_t type, bool key, uint8_t *buf, size_t size, uint64_t ts) {
     if (!atomic_load(&g_viewers))
-        return;
+        return true;
     LcHeader header = { .type = type, .timestamp_us = ts };
     memcpy(buf + WS_HEADER_MAX, &header, sizeof(header));
     uint8_t *start = ws_prepend_header(buf + WS_HEADER_MAX, sizeof(header) + size);
     uint32_t total = (uint32_t)(buf + PREFIX + size - start);
-    memcpy(make_room(total), start, total);
+    if (type == LC_PKT_SCREEN) {
+        if (!make_screen_room(total))
+            return false;
+    } else if (g_queue.screen && in_use(g_queue.write + total > QUEUE_BYTES ? 0 : g_queue.write, total)) {
+        return false;  // Un ping o un trozo de sonido no merece cortar una captura a medias.
+    } else {
+        make_room(total);
+    }
+    for (int i = 0; i < MAX_CONNS; i++) {
+        Conn *c = &g_conns[i];
+        if (c->state == CONN_VIEWER && c->sent && c->current.offset < g_queue.write + total &&
+            g_queue.write < c->current.offset + c->current.size)
+            c->state = CONN_DEAD;  // Va a perder el paquete que tenía a medias: la conexión ya no sirve.
+    }
+    memcpy(g_queue.data + g_queue.write, start, total);
     *packet(g_queue.end) = (Packet){ .offset = g_queue.write, .size = total, .at_ms = plat_now_ms(),
-                                     .video = type == LC_PKT_VIDEO, .key = key };
-    if (type == LC_PKT_CONFIG) {
+                                     .media = type != LC_PKT_PING,
+                                     .video = type == LC_PKT_VIDEO || type == LC_PKT_SCREEN, .key = key };
+    if (type == LC_PKT_CONFIG || type == LC_PKT_SCREEN) {
         g_queue.key = g_queue.end;
         g_queue.has_key = true;
     }
@@ -312,6 +413,9 @@ static void broadcast(uint32_t type, bool key, uint8_t *buf, size_t size, uint64
     for (int i = 0; i < MAX_CONNS; i++)
         if (g_conns[i].state == CONN_VIEWER && !g_conns[i].blocked)
             push(&g_conns[i]);
+    if (type == LC_PKT_VIDEO)
+        ease_off();
+    return true;
 }
 
 static void broadcast_error(uint32_t stream, uint32_t code) {
@@ -366,10 +470,18 @@ static void count_frame(size_t size, bool key) {
     bytes += size;
 }
 
+static atomic_uint g_last_video_ms;
+
 static void send_video(size_t size, uint64_t ts, bool burst) {
     bool key = is_keyframe(g_video + PREFIX, size);
     count_frame(size, key);
+    atomic_store(&g_last_video_ms, plat_now_ms());
     pthread_mutex_lock(&g_lock);
+    if (g_queue.screen && !key) {  // Los receptores vienen de ver capturas: necesitan un fotograma clave.
+        pthread_mutex_unlock(&g_lock);
+        return;
+    }
+    g_queue.screen = false;
     g_queue.burst = burst;
     g_queue.burst_ms = plat_now_ms();
     if (key) {
@@ -395,8 +507,9 @@ static void capture_loop(LcStream stream, uint8_t *buf, size_t max, void (*deliv
     uint32_t failing = 0, since_ms = 0, logged_ms = 0, reported_ms = 0;
     bool logged = false, burst = true;
     for (;;) {
-        if (!atomic_load(&g_viewers)) {
+        if (!atomic_load(&g_watching)) {
             burst = true;
+            plat_capture_idle(stream);
             plat_sleep_ms(50);
             continue;
         }
@@ -426,7 +539,7 @@ static void capture_loop(LcStream stream, uint8_t *buf, size_t max, void (*deliv
             }
         }
         failing = rc;
-        if (now - reported_ms >= 1000) {
+        if (now - reported_ms >= 1000 && !g_queue.screen) {
             reported_ms = now;
             broadcast_error(kind, rc);
         }
@@ -442,6 +555,74 @@ static void video_thread(void *arg) {
 static void audio_thread(void *arg) {
     (void)arg;
     capture_loop(LcStreamAudio, g_audio, LC_AUDIO_MAX, send_audio);
+}
+
+// ¿Ha terminado ya alguien la última captura? Si no, otra más nueva no llegaría antes a nadie.
+static bool screen_wanted(void) {
+    for (int i = 0; i < MAX_CONNS; i++)
+        if (g_conns[i].state == CONN_VIEWER && !g_conns[i].no_media && before(g_queue.key, g_conns[i].next))
+            return true;
+    return !g_queue.screen;
+}
+
+static bool video_back(void) {
+    return plat_now_ms() - atomic_load(&g_last_video_ms) < SCREEN_AFTER_MS;
+}
+
+// Captura la pantalla en JPEG mientras no hay vídeo.
+static void screen_thread(void *arg) {
+    (void)arg;
+    uint32_t since_ms = plat_now_ms(), shown = 0, bytes = 0, busy_ms = 0, shown_ms = 0;
+    uint32_t failing = 0, failing_ms = 0, logged = 0;
+    for (;;) {
+        uint32_t now = plat_now_ms();
+        if (!atomic_load(&g_watching))
+            since_ms = now;
+        if (now - since_ms < SCREEN_AFTER_MS || video_back()) {
+            if (shown)
+                plat_log("pantalla: %u capturas en %u s, %u KB y %u ms cada una", (unsigned)shown,
+                         (unsigned)((now - shown_ms) / 1000), (unsigned)(bytes / shown), (unsigned)(busy_ms / shown));
+            shown = bytes = busy_ms = failing = logged = 0;
+            plat_screen_close();  // El servicio admite muy pocas aplicaciones a la vez.
+            plat_sleep_ms(20);
+            continue;
+        }
+        size_t size = 0;
+        uint32_t rc = plat_screen_read(g_screen + PREFIX, LC_SCREEN_MAX, &size);
+        if (rc || !size) {
+            // Al abrir un juego falla alguna suelta: solo se avisa si no se recupera enseguida.
+            if (rc != logged)
+                plat_log("captura de pantalla: error 0x%x", (unsigned)rc);
+            logged = rc;
+            if (!failing++)
+                failing_ms = now;
+            if (now - failing_ms >= 1000) {
+                broadcast_error(LC_PKT_SCREEN, rc);
+                plat_sleep_ms(1000);
+            }
+            plat_sleep_ms(100);
+            continue;
+        }
+        failing = 0;
+        busy_ms += plat_now_ms() - now;
+        if (!shown++)
+            shown_ms = now;
+        bytes += (uint32_t)(size >> 10);
+        for (bool sent = false; !sent && !video_back() && atomic_load(&g_watching);) {
+            pthread_mutex_lock(&g_lock);
+            if (screen_wanted()) {
+                g_queue.burst = false;
+                sent = broadcast(LC_PKT_SCREEN, true, g_screen, size, (uint64_t)now * 1000);
+                g_queue.screen |= sent;
+            }
+            pthread_mutex_unlock(&g_lock);
+            if (!sent)
+                plat_sleep_ms(5);
+        }
+        do
+            plat_sleep_ms(5);
+        while (plat_now_ms() - now < SCREEN_PERIOD_MS);
+    }
 }
 
 // MARK: HTTP
@@ -489,6 +670,37 @@ static void reply(Conn *c, const char *status, const char *type, const uint8_t *
     push(c);
 }
 
+// Qué retraso tiene cada receptor, para medirlo desde otro dispositivo sin tocar nada en la consola.
+static void reply_status(Conn *c) {
+    char body[720], head[200];
+    const uint32_t now = plat_now_ms();
+    int len = snprintf(body, sizeof(body), "receptores: %d, calidad %u kbps, wifi %d\n", atomic_load(&g_viewers),
+                       (unsigned)plat_video_kbps(), plat_wifi_bars());
+    for (int i = 0; i < MAX_CONNS; i++) {
+        const Conn *v = &g_conns[i];
+        if (v->state != CONN_VIEWER || !v->report_ms || now - v->report_ms > 5000)
+            continue;
+        const LcPad *p = &v->report.pad;
+        len += snprintf(body + len, sizeof(body) - (size_t)len, "%d: imagen %u ms, sonido %d, reserva %d, %d fps, saltos %u, "
+                        "pausa %d, llegada %u, vuelta %u, botones %u, paradas %u\n", i, v->report.code, p->lx, p->ly, p->rx,
+                        v->skips, p->ry, (unsigned)(p->buttons & 0xFFFF), (unsigned)(p->buttons >> 16), (unsigned)v->input_gap,
+                        (unsigned)v->pauses);
+        if (len > (int)sizeof(body) - 170)
+            break;
+    }
+    c->state = CONN_CLOSING;
+    send_own(c, head, (size_t)snprintf(head, sizeof(head), "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                                       "Content-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", len));
+    send_own(c, body, (size_t)len);
+    push(c);
+}
+
+// Para saber qué ha fallado sin abrir nada en la consola ni sacar la microSD.
+static void reply_log(Conn *c) {
+    static char text[8192];
+    reply(c, "200 OK", "text/plain; charset=utf-8", (const uint8_t *)text, plat_log_copy(text, sizeof(text)));
+}
+
 static void upgrade(Conn *c, const char *key) {
     char accept_key[29], head[160];
     ws_accept_key(key, accept_key);
@@ -505,10 +717,12 @@ static void upgrade(Conn *c, const char *key) {
     c->state = CONN_VIEWER;
     c->len = 0;
     c->synced = false;
+    c->report_ms = c->pauses = c->longest = c->input_ms = c->input_gap = c->input_longest = 0;
     // Si ya hay alguien mirando, empieza por el último fotograma clave en vez de esperar al siguiente.
-    c->next = atomic_load(&g_viewers) && key_available() ? g_queue.key : g_queue.end;
+    c->next = atomic_load(&g_watching) && key_available() ? g_queue.key : g_queue.end;
     c->viewer = true;
     atomic_fetch_add(&g_viewers, 1);
+    atomic_fetch_add(&g_watching, 1);
     push(c);
     plat_log("receptor conectado (%d)", atomic_load(&g_viewers));
 }
@@ -520,16 +734,20 @@ static void handle_request(Conn *c) {
         reply(c, "403 Forbidden", "text/plain", none, 0);
     else if (!strncmp(c->request, "GET / ", 6) || !strncmp(c->request, "GET /?", 6))
         reply(c, "200 OK", "text/html; charset=utf-8", g_page, sizeof(g_page));
+    else if (!strncmp(c->request, "GET /estado ", 12))
+        reply_status(c);
+    else if (!strncmp(c->request, "GET /registro ", 14))
+        reply_log(c);
     else if (!strncmp(c->request, "GET /ws ", 8) && get_header(c->request, "Sec-WebSocket-Key", key, sizeof(key)))
         upgrade(c, key);
     else
         reply(c, "404 Not Found", "text/plain", none, 0);
 }
 
-// MARK: Jugador (hilo principal)
+// MARK: Jugadores (hilo principal)
 
-static void tell_player(Conn *c, uint32_t status, uint32_t error) {
-    LcPlayer player = { .status = status, .error = error };
+static void tell_player(Conn *c, uint32_t status, uint32_t error, uint32_t number) {
+    LcPlayer player = { .status = status, .error = error, .number = number };
     pthread_mutex_lock(&g_lock);
     if (c->state == CONN_VIEWER) {
         send_own_packet(c, LC_PKT_PLAYER, &player, sizeof(player));
@@ -539,92 +757,193 @@ static void tell_player(Conn *c, uint32_t status, uint32_t error) {
     pthread_mutex_unlock(&g_lock);
 }
 
-static void release_buttons(void) {
-    plat_pad_set(&(LcPad){0});
-    g_player.released = true;
+// El jugador 1 es la propia consola.
+static int number_of(int player) {
+    return player + 2;
 }
 
-static void player_join(Conn *c, uint16_t code) {
-    uint32_t now = plat_now_ms();
-    if (g_player.bad_codes >= MAX_BAD_CODES) {
-        if (now - g_player.bad_code_ms < BAD_CODES_WAIT_MS) {
-            tell_player(c, LC_PLAYER_TOO_MANY, 0);
-            return;
+static void release_buttons(int player) {
+    plat_pad_set(player, &(LcPad){0});
+    g_players[player].released = true;
+}
+
+static bool silent(const Player *p, uint32_t now) {
+    return now - p->last_input_ms > LC_INPUT_TIMEOUT_MS;
+}
+
+// Qué puesto le toca a quien quiere jugar: el que ya tenía; si no, uno sin estrenar, uno que alguien dejó o el de
+// alguien que ya no responde. Devuelve -1 si están todos ocupados.
+static int find_place(const Conn *c, uint32_t device, uint32_t now) {
+    int best = -1, best_rank = 0;
+    for (int i = 0; i < LC_MAX_PLAYERS; i++) {
+        const Player *p = &g_players[i];
+        if (p->conn == c || (device && p->pad_open && p->device == device))
+            return i;
+        int rank = !p->pad_open ? 3 : !p->conn ? 2 : silent(p, now) ? 1 : 0;
+        if (rank > best_rank) {
+            best_rank = rank;
+            best = i;
         }
-        g_player.bad_codes = 0;
     }
-    if (code != g_player.code) {
-        g_player.bad_codes++;
-        g_player.bad_code_ms = now;
-        plat_log("codigo de jugador incorrecto");
-        tell_player(c, LC_PLAYER_BAD_CODE, 0);
-        return;
-    }
-    g_player.bad_codes = 0;
-    // Si el anterior lleva un rato callado, será el mismo jugador, que vuelve tras un corte.
-    if (g_player.conn && g_player.conn != c && now - g_player.last_input_ms <= LC_INPUT_TIMEOUT_MS) {
-        tell_player(c, LC_PLAYER_BUSY, 0);
-        return;
-    }
-    if (g_player.conn && g_player.conn != c)
-        tell_player(g_player.conn, LC_PLAYER_BUSY, 0);
-    plat_log("jugador 2 conectado");
-    g_player.conn = c;
-    g_player.pad_open = true;
-    g_player.told_phase = LcPadOff;  // Obliga a contarle cómo está el mando.
-    g_player.last_input_ms = now;
-    release_buttons();
-    plat_pad_open();
+    return best;
 }
 
-static void player_leave(bool close_pad) {
-    if (g_player.conn)
-        plat_log("jugador 2 desconectado");
-    g_player.conn = NULL;
-    g_player.left_ms = plat_now_ms();
-    release_buttons();
-    if (close_pad) {
-        plat_pad_close();
-        g_player.pad_open = false;
+static bool code_accepted(Conn *c, uint32_t code) {
+    uint32_t now = plat_now_ms();
+    if (g_bad_codes >= MAX_BAD_CODES) {
+        if (now - g_bad_code_ms < (uint32_t)BAD_CODES_WAIT_MS << (g_bad_rounds < 7 ? g_bad_rounds - 1 : 6)) {
+            tell_player(c, LC_PLAYER_TOO_MANY, 0, 0);
+            return false;
+        }
+        g_bad_codes = 0;
     }
+    if (code != plat_code()) {
+        g_bad_rounds += ++g_bad_codes == MAX_BAD_CODES;
+        g_bad_code_ms = now;
+        plat_log("codigo de jugador incorrecto");
+        tell_player(c, LC_PLAYER_BAD_CODE, 0, 0);
+        return false;
+    }
+    g_bad_codes = g_bad_rounds = 0;
+    return true;
+}
+
+static void player_join(Conn *c, uint32_t code, uint32_t device) {
+    uint32_t now = plat_now_ms();
+    if (!code_accepted(c, code))
+        return;
+    int place = find_place(c, device, now);
+    if (place < 0) {
+        tell_player(c, LC_PLAYER_BUSY, 0, 0);
+        return;
+    }
+    Player *p = &g_players[place];
+    if (p->conn && p->conn != c)
+        tell_player(p->conn, LC_PLAYER_BUSY, 0, 0);
+    plat_log("jugador %d conectado", number_of(place));
+    // told_phase en LcPadOff obliga a contarle cómo está el mando.
+    *p = (Player){ .conn = c, .device = device, .pad_open = true, .told_phase = LcPadOff, .last_input_ms = now };
+    release_buttons(place);
+    plat_pad_open(place);
+}
+
+static void player_leave(int player, bool close_pad) {
+    Player *p = &g_players[player];
+    if (p->conn)
+        plat_log("jugador %d desconectado", number_of(player));
+    p->conn = NULL;
+    p->left_ms = plat_now_ms();
+    release_buttons(player);
+    if (close_pad) {
+        plat_pad_close(player);
+        p->pad_open = false;
+    }
+}
+
+static void set_media(Conn *c, bool wanted) {
+    pthread_mutex_lock(&g_lock);
+    if (c->state == CONN_VIEWER && c->no_media == wanted) {
+        c->no_media = !wanted;
+        atomic_fetch_add(&g_watching, wanted ? 1 : -1);
+        c->synced = false;
+        if (wanted && !c->sent && atomic_load(&g_watching) > 1 && key_available())
+            c->next = g_queue.key;
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
+static void tell_time(Conn *c, uint32_t number) {
+    pthread_mutex_lock(&g_lock);
+    if (c->state == CONN_VIEWER) {
+        send_own_packet(c, LC_PKT_CLOCK, &number, sizeof(number));
+        if (!c->blocked)
+            push(c);
+    }
+    pthread_mutex_unlock(&g_lock);
+}
+
+static void note_report(Conn *c, const LcInput *input) {
+    const uint32_t pause = input->pad.ry > 0 ? (uint32_t)input->pad.ry : 0;
+    c->report = *input;
+    c->report_ms = plat_now_ms() | 1;
+    c->pauses += pause > PAUSE_MS;
+    c->longest = pause > c->longest ? pause : c->longest;
+    c->input_gap = c->input_gap / 2;  // Se va olvidando, para que /estado enseñe lo de los últimos segundos
+}
+
+static void note_buttons(Conn *c, uint32_t now) {
+    const uint32_t gap = c->input_ms ? now - c->input_ms : 0;
+    c->input_ms = now | 1;
+    c->input_gap = gap > c->input_gap ? gap : c->input_gap;
+    c->input_longest = gap > c->input_longest ? gap : c->input_longest;
 }
 
 static void handle_input(Conn *c, const LcInput *input) {
-    if (input->type == LC_INPUT_JOIN) {
-        player_join(c, input->code);
-    } else if (c != g_player.conn) {
+    if (input->type == LC_INPUT_CLOCK) {
+        tell_time(c, input->pad.buttons);
         return;
-    } else if (input->type == LC_INPUT_LEAVE) {
-        player_leave(true);
+    }
+    if (input->type == LC_INPUT_REPORT) {
+        note_report(c, input);
+        return;
+    }
+    if (input->type == LC_INPUT_QUALITY) {
+        if (code_accepted(c, lc_input_code(input)))
+            plat_video_limit(input->pad.buttons);
+        return;
+    }
+    if (input->type == LC_INPUT_JOIN) {
+        player_join(c, lc_input_code(input), input->pad.buttons);
+        return;
+    }
+    if (input->type == LC_INPUT_MEDIA) {
+        set_media(c, input->code != 0);
+        return;
+    }
+    int player = 0;
+    while (player < LC_MAX_PLAYERS && g_players[player].conn != c)
+        player++;
+    if (player == LC_MAX_PLAYERS)
+        return;
+    if (input->type == LC_INPUT_LEAVE) {
+        player_leave(player, true);
     } else if (input->type == LC_INPUT_STATE) {
         LcPad pad = input->pad;
         pad.buttons &= LC_BUTTONS_MASK;
-        g_player.last_input_ms = plat_now_ms();
-        g_player.released = false;
-        plat_pad_set(&pad);
+        g_players[player].last_input_ms = plat_now_ms();
+        note_buttons(c, g_players[player].last_input_ms);
+        g_players[player].released = false;
+        plat_pad_set(player, &pad);
     }
 }
 
-static void update_player(void) {
-    uint32_t now = plat_now_ms();
-    if (!g_player.conn) {
-        // Un corte breve de wifi no debe quitar el mando a media partida.
-        if (g_player.pad_open && now - g_player.left_ms > PLAYER_GRACE_MS)
-            player_leave(true);
-        return;
-    }
-    if (!g_player.released && now - g_player.last_input_ms > LC_INPUT_TIMEOUT_MS)
-        release_buttons();
-    uint32_t error = 0;
-    LcPadPhase phase = plat_pad_phase(&error);
-    if (phase == g_player.told_phase || phase == LcPadOff)
-        return;
-    g_player.told_phase = phase;
+static void update_players(void) {
     static const uint32_t status[] = {
         [LcPadStarting] = LC_PLAYER_STARTING, [LcPadReady] = LC_PLAYER_READY,
         [LcPadWaiting] = LC_PLAYER_WAITING, [LcPadFailed] = LC_PLAYER_FAILED,
     };
-    tell_player(g_player.conn, status[phase], error);
+    uint32_t now = plat_now_ms();
+    for (int i = 0; i < LC_MAX_PLAYERS; i++) {
+        Player *p = &g_players[i];
+        if (!p->conn) {
+            // Un corte breve de wifi no debe quitar el mando a media partida.
+            if (p->pad_open && now - p->left_ms > PLAYER_GRACE_MS)
+                player_leave(i, true);
+            continue;
+        }
+        if (!p->released && silent(p, now))
+            release_buttons(i);
+        uint32_t error = 0;
+        LcPadPhase phase = plat_pad_phase(i, &error);
+        bool same = phase == p->told_phase && (phase != LcPadWaiting || error == p->told_error);
+        if (same || phase == LcPadOff)
+            continue;
+        p->told_phase = phase;
+        p->told_error = error;
+        tell_player(p->conn, status[phase], error, (uint32_t)number_of(i));
+        if (phase == LcPadFailed)
+            player_leave(i, true);
+    }
 }
 
 // Lee lo que manda un receptor. Sin g_lock, para que un envío de vídeo lento no retrase los botones:
@@ -676,14 +995,17 @@ static bool set_nonblocking(int fd) {
 }
 
 static void close_conn(Conn *c) {
-    if (c == g_player.conn)
-        player_leave(false);
+    for (int i = 0; i < LC_MAX_PLAYERS; i++)
+        if (c == g_players[i].conn)
+            player_leave(i, false);
     close(c->fd);
     c->state = CONN_FREE;
     c->fd = -1;
     if (c->viewer) {
         atomic_fetch_sub(&g_viewers, 1);
-        plat_log("receptor desconectado (%d); saltos por retraso: %u", atomic_load(&g_viewers), c->skips);
+        atomic_fetch_sub(&g_watching, !c->no_media);
+        plat_log("receptor desconectado (%d); saltos por retraso: %u; paradas: %u, la peor %u ms; botones: mayor espera %u ms",
+                 atomic_load(&g_viewers), c->skips, (unsigned)c->pauses, (unsigned)c->longest, (unsigned)c->input_longest);
     }
 }
 
@@ -774,7 +1096,7 @@ static void serve(const int *listeners, int num_listeners) {
         for (int i = num_listeners; ready > 0 && i < count; i++)
             if (fds[i].revents && is_viewer[i])
                 gone[i] = !read_viewer(owner[i]);
-        update_player();
+        update_players();
 
         pthread_mutex_lock(&g_lock);
         for (int i = num_listeners; ready > 0 && i < count; i++) {
@@ -804,10 +1126,10 @@ static void serve(const int *listeners, int num_listeners) {
     }
 }
 
-int server_run(uint16_t port, uint16_t web_port, uint16_t player_code) {
-    g_player.code = player_code;
+int server_run(uint16_t port, uint16_t web_port) {
+    plat_show_code();
     if (plat_thread_start(LC_THREAD_SENDER, sender_thread) || plat_thread_start(LC_THREAD_VIDEO, video_thread) ||
-        plat_thread_start(LC_THREAD_AUDIO, audio_thread)) {
+        plat_thread_start(LC_THREAD_AUDIO, audio_thread) || plat_thread_start(LC_THREAD_SCREEN, screen_thread)) {
         plat_log("no se pudieron crear los hilos");
         return -1;
     }
