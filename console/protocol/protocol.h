@@ -35,6 +35,7 @@ enum {
     LC_PLAYER_BUSY       = 4,  // Todos los puestos ocupados, u otro dispositivo se quedó con el suyo
     LC_PLAYER_WAITING    = 5,  // La consola está eligiendo mandos: el del móvil entra cuando pulse un botón
     LC_PLAYER_FAILED     = 6,  // No se pudo crear; `error` lleva el código Result
+    LC_PLAYER_KICKED     = 7,  // Lo han sacado desde la consola, y no puede volver hasta que allí le dejen
 };
 
 enum {

@@ -47,6 +47,7 @@
 #define SCREEN_PERIOD_MS   45
 #define SCREEN_SLOW_AFTER  40     // Capturas seguidas. Cada una frena un poco el juego: si va para largo, cuatro por segundo.
 #define SCREEN_SLOW_MS     250
+#define MAX_KICKED         16     // Si se saca a más, se olvida al primero
 #define MAX_BAD_CODES      5
 #define BAD_CODES_WAIT_MS  60000  // Y el doble cada vez que se repite, hasta una hora larga
 
@@ -74,6 +75,9 @@ typedef struct {
     bool no_media;  // Solo hace de mando
     atomic_bool playing;  // Le importa más el retraso que perder imágenes
     uint32_t since_ms;
+    uint32_t ip;
+    bool local;        // Viene de la propia consola
+    const char *kind;  // Qué aparato es: iPhone, Android…
     size_t len;
     char request[2048];
 
@@ -129,10 +133,18 @@ typedef struct {
     LcPadPhase told_phase;  // Lo último que se le dijo al jugador
     uint32_t told_error;
     bool released;          // Ya se soltaron los botones por falta de noticias
-    uint32_t last_input_ms, left_ms;
+    uint32_t last_input_ms, left_ms, joined_ms;
+    uint32_t ip;
+    const char *kind;
 } Player;
 
 static Player g_players[LC_MAX_PLAYERS];
+// A quién se sacó desde la consola. Sabe el código, así que se le reconoce por su dirección en el wifi, o por el número que
+// repite siempre si la dirección le cambia.
+static struct { uint32_t ip, device; } g_kicked[MAX_KICKED];
+static int g_num_kicked;
+static uint32_t g_kick_wanted;  // Un bit por puesto. Se piden con g_lock tomado y se hacen después, sin él.
+static bool g_let_go;           // Van a apagar el módulo: hay que quitar antes todos los mandos.
 static int g_bad_codes, g_bad_rounds;
 static uint32_t g_bad_code_ms;
 
@@ -774,8 +786,48 @@ static void reply_log(Conn *c) {
     reply(c, "200 OK", "text/plain; charset=utf-8", (const uint8_t *)text, plat_log_copy(text, sizeof(text)));
 }
 
+// Quién juega, para la app de la consola: un puesto por línea, con su estado, los segundos que lleva y qué aparato es.
+static void reply_players(Conn *c) {
+    char body[400], head[200];
+    const uint32_t now = plat_now_ms();
+    int len = 0, playing = 0;
+    for (int i = 0; i < LC_MAX_PLAYERS; i++) {
+        const Player *p = &g_players[i];
+        const bool here = p->conn && !(g_kick_wanted >> i & 1);
+        playing += here;
+        const char *state = here ? "jugando" : p->pad_open && !p->conn ? "ausente" : "libre";
+        const uint32_t since = here ? p->joined_ms : p->left_ms;
+        len += snprintf(body + len, sizeof(body) - (size_t)len, "%d %s %u %s\n", i + 2, state,
+                        *state == 'l' ? 0 : (unsigned)((now - since) / 1000), *state == 'l' ? "-" : p->kind);
+    }
+    len += snprintf(body + len, sizeof(body) - (size_t)len, "mirando %d\nfuera %d\n", atomic_load(&g_viewers) - playing,
+                    g_num_kicked);
+    c->state = CONN_CLOSING;
+    send_own(c, head, (size_t)snprintf(head, sizeof(head), "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                                       "Content-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", len));
+    send_own(c, body, (size_t)len);
+    push(c);
+}
+
+// Solo lo que hace falta para reconocer a cada uno en la lista. Un iPad dice que es un Mac.
+static const char *kind_of(const char *request) {
+    static const struct { const char *text, *kind; } kinds[] = {
+        { "Tizen", "Smart TV" }, { "Web0S", "Smart TV" }, { "SmartTV", "Smart TV" }, { "SMART-TV", "Smart TV" },
+        { "Android TV", "Smart TV" }, { "BRAVIA", "Smart TV" }, { "Nintendo Switch", "Switch" }, { "iPhone", "iPhone" },
+        { "iPad", "iPad" }, { "Android", "Android" }, { "Windows", "Windows" }, { "Macintosh", "Mac o iPad" },
+        { "Linux", "Linux" },
+    };
+    char agent[400];
+    if (get_header(request, "User-Agent", agent, sizeof(agent)))
+        for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); i++)
+            if (strstr(agent, kinds[i].text))
+                return kinds[i].kind;
+    return "Dispositivo";
+}
+
 static void upgrade(Conn *c, const char *key) {
     char accept_key[29], head[160];
+    c->kind = kind_of(c->request);
     ws_accept_key(key, accept_key);
     int len = snprintf(head, sizeof(head),
                        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
@@ -814,7 +866,20 @@ static void handle_request(Conn *c) {
         reply_status(c);
     else if (!strncmp(c->request, "GET /registro ", 14))
         reply_log(c);
-    else if (!strncmp(c->request, "GET /ws ", 8) && get_header(c->request, "Sec-WebSocket-Key", key, sizeof(key)))
+    // Sacar a alguien solo se puede desde la app de la consola: el código lo sabe cualquiera de los que juegan.
+    else if (c->local && !strncmp(c->request, "GET /jugadores ", 15))
+        reply_players(c);
+    else if (c->local && !strncmp(c->request, "GET /sacar?", 11) && c->request[11] >= '2' &&
+             c->request[11] < '2' + LC_MAX_PLAYERS && c->request[12] == ' ') {
+        g_kick_wanted |= 1u << (c->request[11] - '2');
+        reply_players(c);
+    } else if (c->local && !strncmp(c->request, "GET /perdonar ", 14)) {
+        g_num_kicked = 0;
+        reply_players(c);
+    } else if (c->local && !strncmp(c->request, "GET /soltar ", 12)) {
+        g_let_go = true;
+        reply_players(c);
+    } else if (!strncmp(c->request, "GET /ws ", 8) && get_header(c->request, "Sec-WebSocket-Key", key, sizeof(key)))
         upgrade(c, key);
     else
         reply(c, "404 Not Found", "text/plain", none, 0);
@@ -884,10 +949,21 @@ static bool code_accepted(Conn *c, uint32_t code) {
     return true;
 }
 
+static bool kicked(const Conn *c, uint32_t device) {
+    for (int i = 0; i < g_num_kicked; i++)
+        if (g_kicked[i].ip == c->ip || (device && g_kicked[i].device == device))
+            return true;
+    return false;
+}
+
 static void player_join(Conn *c, uint32_t code, uint32_t device) {
     uint32_t now = plat_now_ms();
     if (!code_accepted(c, code))
         return;
+    if (kicked(c, device)) {
+        tell_player(c, LC_PLAYER_KICKED, 0, 0);
+        return;
+    }
     int place = find_place(c, device, now);
     if (place < 0) {
         tell_player(c, LC_PLAYER_BUSY, 0, 0);
@@ -899,9 +975,12 @@ static void player_join(Conn *c, uint32_t code, uint32_t device) {
         atomic_store(&p->conn->playing, false);
     }
     atomic_store(&c->playing, true);
-    plat_log("jugador %d conectado", number_of(place));
+    plat_log("jugador %d conectado (%s)", number_of(place), c->kind);
+    const bool same = p->pad_open && device && p->device == device;
+    const uint32_t joined_ms = same ? p->joined_ms : now;
     // told_phase en LcPadOff obliga a contarle cómo está el mando.
-    *p = (Player){ .conn = c, .device = device, .pad_open = true, .told_phase = LcPadOff, .last_input_ms = now };
+    *p = (Player){ .conn = c, .device = device, .pad_open = true, .told_phase = LcPadOff, .last_input_ms = now,
+                    .joined_ms = joined_ms, .ip = c->ip, .kind = c->kind };
     release_buttons(place);
     plat_pad_open(place);
 }
@@ -919,6 +998,20 @@ static void player_leave(int player, bool close_pad) {
         plat_pad_close(player);
         p->pad_open = false;
     }
+}
+
+static void player_kick(int player) {
+    const Player *p = &g_players[player];
+    if (!p->pad_open)
+        return;
+    if (g_num_kicked == MAX_KICKED)
+        memmove(g_kicked, g_kicked + 1, sizeof(*g_kicked) * (size_t)--g_num_kicked);
+    g_kicked[g_num_kicked].ip = p->ip;
+    g_kicked[g_num_kicked++].device = p->device;
+    plat_log("jugador %d sacado desde la consola", number_of(player));
+    if (p->conn)
+        tell_player(p->conn, LC_PLAYER_KICKED, 0, 0);
+    player_leave(player, true);
 }
 
 static void set_media(Conn *c, bool wanted) {
@@ -1023,8 +1116,18 @@ static void update_players(void) {
         [LcPadWaiting] = LC_PLAYER_WAITING, [LcPadFailed] = LC_PLAYER_FAILED,
     };
     uint32_t now = plat_now_ms();
+    pthread_mutex_lock(&g_lock);
+    const uint32_t kick = g_kick_wanted;
+    g_kick_wanted = 0;
+    const bool let_go = g_let_go;
+    g_let_go = false;
+    pthread_mutex_unlock(&g_lock);
     for (int i = 0; i < LC_MAX_PLAYERS; i++) {
         Player *p = &g_players[i];
+        if (let_go && p->pad_open)
+            player_leave(i, true);
+        if (kick >> i & 1)
+            player_kick(i);
         if (!p->conn) {
             // Un corte breve de wifi no debe quitar el mando a media partida.
             if (p->pad_open && now - p->left_ms > PLAYER_GRACE_MS)
@@ -1110,9 +1213,14 @@ static void close_conn(Conn *c) {
 }
 
 static void accept_conn(int listener) {
-    int fd = accept(listener, NULL, NULL);
+    struct sockaddr_in from = { 0 }, here = { 0 };
+    socklen_t from_size = sizeof(from), here_size = sizeof(here);
+    int fd = accept(listener, (struct sockaddr *)&from, &from_size);
     if (fd < 0)
         return;
+    // Nadie de fuera puede tener la misma dirección que la consola en los dos extremos.
+    const bool local = !getsockname(fd, (struct sockaddr *)&here, &here_size) && from_size >= sizeof(from) &&
+                       here_size >= sizeof(here) && from.sin_addr.s_addr && from.sin_addr.s_addr == here.sin_addr.s_addr;
     Conn *slot = NULL;
     for (int i = 0; i < MAX_CONNS; i++) {
         Conn *c = &g_conns[i];
@@ -1140,6 +1248,9 @@ static void accept_conn(int listener) {
     slot->state = CONN_REQUEST;
     slot->fd = fd;
     slot->since_ms = plat_now_ms();
+    slot->ip = from.sin_addr.s_addr;
+    slot->local = local;
+    slot->kind = "Dispositivo";
 }
 
 static int open_listener(uint16_t port) {

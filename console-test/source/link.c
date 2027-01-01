@@ -192,11 +192,27 @@ static const char *replace_file(const char *path, const u8 *data, size_t size) {
     return rename(temporary, path) ? "no se pudo cambiar el archivo" : NULL;
 }
 
+// Si se apaga con mandos puestos, la consola no recupera su memoria y no vuelve a encender hasta reiniciarla.
+void link_let_go(void) {
+    static const char request[] = "GET /soltar HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n";
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons(8080) };
+    const struct timeval limit = { .tv_usec = 400000 };
+    char answer[64];
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+    inet_pton(AF_INET, "127.0.0.1", &to.sin_addr);
+    if (!connect(fd, (struct sockaddr *)&to, sizeof(to)) && send(fd, request, sizeof(request) - 1, 0) > 0 &&
+        recv(fd, answer, sizeof(answer), 0) > 0)
+        svcSleepThread(700000000);
+    close(fd);
+}
+
 // Para el módulo, lo cambia y lo vuelve a encender.
 static const char *replace_module(const u8 *data, size_t size) {
     if (R_FAILED(pmshellInitialize()))
         return "no se pudo parar el modulo";
     u64 pid = 0;
+    link_let_go();
     pmshellTerminateProgram(MODULE_ID);
     for (int i = 0; i < 50 && R_SUCCEEDED(pmdmntGetProcessId(&pid, MODULE_ID)); i++)
         svcSleepThread(100000000);

@@ -111,6 +111,8 @@ def main():
                         break
                     except (Refused, OSError) as error:
                         print(f"{path}: {error}", flush=True)
+                        if "no arranca" in str(error):  # Ya está en la tarjeta: arrancará al reiniciar la consola.
+                            break
                         if not left:
                             raise
                 print(f"Instalado: {path}", flush=True)

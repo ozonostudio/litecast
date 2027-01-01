@@ -9,15 +9,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 #include <switch.h>
 
 #include "link.h"
 #include "screen_hw.h"
 #include "sound_hw.h"
 
-#define VERSION     "0.19"
+#define VERSION     "0.21"
 #define FOLDER      "sdmc:/config/litecast/prueba/"
 #define COUNT(list) (sizeof(list) / sizeof(*(list)))
 
@@ -666,11 +669,35 @@ static void show_programs(void) {
         closedir(dir);
 }
 
+// ¿Contesta el módulo a la app de LiteCast? Pregunta quién juega, como ella, por la dirección interna y por la del wifi.
+static void ask_players(const char *address) {
+    const u64 start = armGetSystemTick();
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons(8080) };
+    const struct timeval limit = { .tv_usec = 400000 };
+    char text[600], *line;
+    const int size = snprintf(text, sizeof(text), "GET /jugadores HTTP/1.1\r\nHost: %s:8080\r\n\r\n", address);
+    size_t len = 0;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
+    inet_pton(AF_INET, address, &to.sin_addr);
+    if (!connect(fd, (struct sockaddr *)&to, sizeof(to)) && send(fd, text, (size_t)size, 0) == size)
+        for (ssize_t n; len < sizeof(text) - 1 && (n = recv(fd, text + len, sizeof(text) - 1 - len, 0)) > 0;)
+            len += (size_t)n;
+    close(fd);
+    text[len] = 0;
+    while ((line = strpbrk(text, "\r\n")))
+        *line = ' ';
+    result("Jugadores por %s: %u bytes en %u ms", address, (u32)len, since_us(start) / 1000);
+    note("  %.200s", strstr(text, "2 ") ? text : "sin respuesta");
+}
+
 // ¿Quién ocupa el servicio de captura? Se cuenta con LiteCast en marcha y parado, y luego se le ocupa 15 s al volver a encenderlo.
 static void test_sessions(void) {
     const u64 module = 0x00FF00004C434153ull;
     u64 pid = 0;
     note("LiteCast: %s", R_SUCCEEDED(pmdmntGetProcessId(&pid, module)) ? "en marcha" : "parado");
+    ask_players("127.0.0.1");
+    ask_players(link_address());
     show_programs();
     show_places("al empezar");
     svcSleepThread(500000000);
@@ -678,10 +705,15 @@ static void test_sessions(void) {
     test_stuck();
     if (R_FAILED(pmshellInitialize()))
         return;
+    link_let_go();
     pmshellTerminateProgram(module);
     for (int i = 0; i < 50 && R_SUCCEEDED(pmdmntGetProcessId(&pid, module)); i++)
         svcSleepThread(100000000);
     note("LiteCast: %s", R_SUCCEEDED(pmdmntGetProcessId(&pid, module)) ? "no se para" : "parado");
+    u64 used = 0, most = 0;  // Con LiteCast parado tiene que haber al menos 14 MB más que con él en marcha.
+    if (R_SUCCEEDED(svcGetSystemInfo(&most, SystemInfoType_TotalPhysicalMemorySize, INVALID_HANDLE, 2)) &&
+        R_SUCCEEDED(svcGetSystemInfo(&used, SystemInfoType_UsedPhysicalMemorySize, INVALID_HANDLE, 2)))
+        result("Memoria de sistema con LiteCast parado: %u KB libres", (u32)((most - used) / 1024));
     show_places("con LiteCast parado");
     test_stuck();
     // Como si otra app lo tuviera cogido cuando LiteCast arranca, y lo soltara un rato después.
@@ -726,7 +758,7 @@ static void test_capture(void) {
 // MARK: Sonido
 
 // Escucha un programa durante un segundo y anota lo fuerte que suena.
-static void listen(const char *name, u64 process_id) {
+static void hear(const char *name, u64 process_id) {
     static s16 all[48][SOUND_BLOCK / 2];
     HwSound sound;
     Result rc = hw_sound_open(&sound, process_id);
@@ -769,14 +801,14 @@ static void test_sound(void) {
     if (R_SUCCEEDED(rc))
         rc = audoutAppendAudioOutBuffer(&buffer);
     note("tono de prueba: 0x%x", rc);
-    listen("esta-app", appletGetAppletResourceUserId());
+    hear("esta-app", appletGetAppletResourceUserId());
     u64 game = 0;
     rc = pmdmntGetApplicationProcessId(&game);
     if (R_SUCCEEDED(rc))
-        listen("juego", game);
+        hear("juego", game);
     else
         note("sin juego abierto: 0x%x", rc);
-    listen("todo", 0);
+    hear("todo", 0);
     audoutStopAudioOut();
     audoutExit();
     free(tone);

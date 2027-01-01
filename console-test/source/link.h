@@ -13,6 +13,7 @@ const char *link_address(void);
 const char *link_key(void);
 bool link_listening(void);
 bool link_connected(void);
+void link_let_go(void);                 // Pide a LiteCast que quite los mandos; hay que hacerlo antes de apagarlo
 LinkEvent link_poll(void);              // No espera
 void link_text(const char *text);
 void link_folder(const char *folder);   // Manda todos los archivos de la carpeta y avisa de que la prueba terminó

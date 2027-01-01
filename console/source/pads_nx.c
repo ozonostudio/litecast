@@ -33,9 +33,11 @@ static Thread g_thread;
 static bool g_thread_ready;
 static u8 g_stack[0x4000] __attribute__((aligned(0x1000)));
 
+static bool g_buffer_ready;
+
 // Solo se inicia si alguien pide jugar: quien solo mira no toca los mandos de la consola.
 static Result init_services(void) {
-    static bool hid_ready, debug_ready, buffer_ready;
+    static bool hid_ready, debug_ready;
     Result rc = 0;
     if (hosversionBefore(7, 0, 0))
         return MAKERESULT(Module_Libnx, LibnxError_IncompatSysVer);
@@ -59,10 +61,20 @@ static Result init_services(void) {
     if (!debug_ready && R_FAILED(rc = hiddbgInitialize()))
         return rc;
     debug_ready = true;
-    if (!buffer_ready && R_FAILED(rc = hiddbgAttachHdlsWorkBuffer(&g_session, g_work_buffer, sizeof(g_work_buffer))))
+    if (!g_buffer_ready && R_FAILED(rc = hiddbgAttachHdlsWorkBuffer(&g_session, g_work_buffer, sizeof(g_work_buffer))))
         return rc;
-    buffer_ready = true;
+    g_buffer_ready = true;
     return 0;
+}
+
+// Mientras el sistema tenga prestada esa memoria, apagar LiteCast no libera nada de la suya, y al volver a encenderlo
+// no cabe (0x10801). Por eso se recupera en cuanto no queda nadie jugando.
+static void release_buffer(void) {
+    if (!g_buffer_ready)
+        return;
+    Result rc = hiddbgReleaseHdlsWorkBuffer(g_session);
+    g_buffer_ready = R_FAILED(rc);
+    plat_log("memoria de los mandos devuelta: 0x%x", rc);
 }
 
 static bool attach(int pad, uint32_t *error) {
@@ -197,14 +209,17 @@ static void pad_thread(void *arg) {
 
         if (active && !any) {
             pads_stop(&pads);
+            release_buffer();
             active = false;
         }
         Result rc = 0;
         if (any && !active) {
             rc = open_pads(&pads);
             active = R_SUCCEEDED(rc);
-            if (!active)
+            if (!active) {
                 plat_log("mandos no disponibles: 0x%x", rc);
+                release_buffer();
+            }
         }
         if (active) {
             PadConsole console = look_at_console(&states[PAD_LITE]);

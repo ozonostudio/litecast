@@ -97,6 +97,10 @@ Bluetooth o cable) o, en móviles y tabletas, con los botones que aparecen en pa
   consola y después en cada móvil, y acepta. El orden decide el número de cada jugador.
 - El número que ve cada uno cuenta con una sola persona en la consola. Si hay más mandos conectados a ella, en el juego será
   más alto.
+- **Para sacar a alguien,** abre la app LiteCast en la consola, pulsa **X** («Jugadores»), elígelo y pulsa **A**. No podrá volver a
+  jugar hasta que pulses **X** en esa pantalla, o apagues y enciendas la transmisión. Podrá seguir mirando.
+- **Para apagar LiteCast mientras alguien juega,** hazlo desde la app LiteCast. Si lo apagas desde Ultrahand, puede que no vuelva a
+  encender hasta que reinicies la consola.
 - **Si se corta el wifi,** se sueltan los botones de ese jugador y su puesto se guarda un minuto. Los demás siguen jugando.
 - **Al irse el último** se quitan los mandos virtuales, y el juego puede pedirte que vuelvas a conectar los controles.
 - La imagen llega siempre con algo de retraso, según el wifi: la página guarda solo la reserva que necesita para no cortarse.

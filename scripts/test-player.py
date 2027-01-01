@@ -11,7 +11,7 @@ import urllib.request
 
 PORT, LOG, CODE, CHOOSE_PORT, ONE_PORT = int(sys.argv[1]), sys.argv[2], *map(int, sys.argv[3:6])
 JOIN, STATE, LEAVE, MEDIA, ASK_CLOCK, REPORT, QUALITY = range(1, 8)
-STARTING, READY, BAD_CODE, TOO_MANY, BUSY, WAITING = range(6)
+STARTING, READY, BAD_CODE, TOO_MANY, BUSY, WAITING, FAILED, KICKED = range(8)
 
 
 def check(name, ok):
@@ -39,11 +39,11 @@ def message(kind, code=0, buttons=0, axes=(0, 0, 0, 0)):
 class Phone:
     """Lee sin parar en su propio hilo, como un móvil de verdad: si no, la consola lo da por atascado."""
 
-    def __init__(self, port=PORT):
+    def __init__(self, port=PORT, host="127.0.0.1", agent="", source=None):
         self.closed, self.found, self.errors, self.numbers, self.kinds, self.clocks = False, [], [], [], [], []
         self.device = int.from_bytes(os.urandom(4), "big") | 1
-        self.s = socket.create_connection(("127.0.0.1", port), timeout=4)
-        self.s.sendall(f"GET /ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        self.s = socket.create_connection((host, port), timeout=4, source_address=source and (source, 0))
+        self.s.sendall(f"GET /ws HTTP/1.1\r\nHost: {host}:{port}\r\nUser-Agent: {agent}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                        "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n".encode())
         self.s.settimeout(None)
         self.stream = self.s.makefile("rb")
@@ -211,6 +211,78 @@ check("los mensajes mal hechos cierran solo su conexión", all(closed) and "boto
 c.send(LEAVE)
 time.sleep(0.3)
 check("al irse el último se quitan los mandos", "mandos retirados" in log())
+
+
+
+def own_address():
+    """La dirección de este Mac en el wifi: hace de otro aparato. No llega a enviarse nada."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("192.0.2.1", 9))
+        return s.getsockname()[0]
+
+
+def ask(path, source=None):
+    """Lo que contesta la consola a su propia app; con `source`, como si preguntara otro aparato del wifi."""
+    with socket.create_connection(("127.0.0.1", PORT), 3, source_address=source and (source, 0)) as s:
+        s.sendall(f"GET /{path} HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\n\r\n".encode())
+        answer = b"".join(iter(lambda: s.recv(4096), b"")).decode()
+    return answer.split("\r\n\r\n", 1)[1].splitlines() if " 200 OK" in answer else answer.split("\r\n")[0]
+
+
+LAN = own_address()
+IPHONE, ANDROID = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0)", "Mozilla/5.0 (Linux; Android 16; Pixel 9) Mobile"
+f, g = Phone(agent=IPHONE), Phone(host=LAN, agent=ANDROID)
+f.join()
+keep((), 0.5)
+g.join()
+keep((f, g), 1.2)
+listed = ask("jugadores")
+check("la app de la consola ve quién juega y con qué aparato",
+      listed[0] in ("2 jugando 1 iPhone", "2 jugando 2 iPhone") and listed[1] == "3 jugando 1 Android"
+      and listed[2] == "4 libre 0 -" and listed[-1] == "fuera 0")
+check("desde otro aparato no se puede ver ni sacar a nadie",
+      all("404" in ask(p, LAN) for p in ("jugadores", "sacar?3", "perdonar")) and "404" in ask("sacar?1") and "404" in ask("sacar?5"))
+f.statuses(0)
+g.statuses(0)
+g.send(STATE, buttons=0x400)
+time.sleep(0.05)
+ask("sacar?3")
+keep((f,), 0.4)
+check("al sacar a uno se le quita el mando, se le dice y los demás siguen",
+      g.statuses(0) == [KICKED] and f.statuses(0) == []
+      and "jugador 3 sacado" in log() and ask("jugadores")[1] == "3 libre 0 -" and ask("jugadores")[-1] == "fuera 1")
+g.send(JOIN, code=CODE)
+other = Phone(host=LAN)
+other.join()
+c.statuses(0)
+c.join(device=g.device)  # Con otra dirección, pero el mismo número
+keep((f,), 0.4)
+check("y no puede volver, ni abriendo la página otra vez", [p.statuses(0) for p in (g, other, c)] == [[KICKED]] * 3)
+ask("perdonar")
+g.join()
+keep((f,), 0.8)
+check("hasta que en la consola le dejan volver", g.statuses(0)[-1:] == [READY] and ask("jugadores")[-1] == "fuera 0"
+      and log().split("jugador 3 sacado")[1].count("mando 3 conectado") == 1)
+g.close()
+keep((f,), 1.2)
+gone = ask("jugadores")[1]
+ask("sacar?3")
+keep((f,), 0.4)
+check("a quien se le cortó el wifi se le ve ausente, y también se le puede sacar",
+      gone.startswith("3 ausente ") and gone.endswith(" Android") and ask("jugadores")[1] == "3 libre 0 -")
+ask("perdonar")
+ask("soltar", LAN)
+still = ask("jugadores")[0]
+f.statuses(0)
+ask("soltar")
+time.sleep(0.4)
+check("antes de apagar el módulo se quitan todos los mandos, y solo si lo pide la consola",
+      still.startswith("2 jugando ") and [l.split()[1] for l in ask("jugadores")[:3]] == ["libre"] * 3
+      and log().endswith("mandos retirados\n") and ask("jugadores")[-1] == "fuera 0")
+f.send(LEAVE)
+for p in f, other:
+    p.close()
+time.sleep(0.2)
 
 for _ in range(5):
     c.send(JOIN, code=CODE + 1)

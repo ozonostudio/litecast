@@ -805,7 +805,7 @@ body[data-joining] > :not(#join):not(video):not(canvas) { visibility: hidden; }
   // ---------- Jugar ----------
 
   var JOIN = 1, STATE = 2, LEAVE = 3, MEDIA = 4, ASK_CLOCK = 5, REPORT = 6, ASK_KEY = 8, PAUSE = 9;
-  var STARTING = 0, READY = 1, BAD_CODE = 2, TOO_MANY = 3, BUSY = 4, WAITING = 5;
+  var STARTING = 0, READY = 1, BAD_CODE = 2, TOO_MANY = 3, BUSY = 4, WAITING = 5, KICKED = 7;
   // Botones del mando en su orden habitual en los navegadores (por posición: el de abajo es B) y sus bits en la consola.
   var PAD_BITS = [1, 0, 3, 2, 6, 7, 8, 9, 11, 10, 4, 5, 13, 15, 12, 14];
 
@@ -972,6 +972,7 @@ body[data-joining] > :not(#join):not(video):not(canvas) { visibility: hidden; }
       var had = wasReady;
       setPlaying(false);
       say(status === TOO_MANY ? 'Demasiados intentos. Espera unos minutos.'
+        : status === KICKED ? 'Te han sacado de la partida desde la consola.'
         : status === BUSY ? (had ? 'Otro dispositivo tiene tu puesto.' : 'No quedan puestos libres.')
         : 'No se pudo crear el mando (0x' + error.toString(16) + ').', 12);
     }
